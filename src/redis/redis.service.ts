@@ -3,15 +3,32 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
+
+const RELEASE_LOCK_SCRIPT = `
+  if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+  end
+  return 0
+`;
+const RENEW_LOCK_SCRIPT = `
+  if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+  end
+  return 0
+`;
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
   private client: Redis | null = null;
   private connectionErrorLogged = false;
+  private readonly adminQueueKey = 'queue:admin:database';
+  private readonly adminQueueLeaseMs = 60_000;
 
   constructor(private configService: ConfigService) {}
 
@@ -59,6 +76,106 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy() {
     this.client?.disconnect();
+  }
+
+  async runAdminDatabaseQueue<T>(operation: () => Promise<T>): Promise<T> {
+    const client = this.client;
+    if (!client) {
+      throw new ServiceUnavailableException(
+        'La file partagée des requêtes admin est indisponible.',
+      );
+    }
+
+    const token = randomUUID();
+    const waitDeadline = Date.now() + 30_000;
+    let acquired = false;
+
+    while (!acquired) {
+      try {
+        acquired =
+          (await client.set(
+            this.adminQueueKey,
+            token,
+            'PX',
+            this.adminQueueLeaseMs,
+            'NX',
+          )) === 'OK';
+      } catch (error) {
+        this.logOperationFailure('acquisition de la file admin', error);
+        throw new ServiceUnavailableException(
+          'Impossible de coordonner les requêtes admin.',
+        );
+      }
+
+      if (acquired) break;
+      if (Date.now() >= waitDeadline) {
+        throw new ServiceUnavailableException(
+          'La file des requêtes admin est saturée. Réessayez dans quelques instants.',
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+
+    let lockLost = false;
+    let heartbeat: ReturnType<typeof setTimeout>;
+    const renewLock = async () => {
+      try {
+        const renewed = await client.eval(
+          RENEW_LOCK_SCRIPT,
+          1,
+          this.adminQueueKey,
+          token,
+          String(this.adminQueueLeaseMs),
+        );
+        if (Number(renewed) !== 1) lockLost = true;
+      } catch (error) {
+        lockLost = true;
+        this.logOperationFailure('renouvellement de la file admin', error);
+      }
+
+      if (!lockLost) {
+        heartbeat = setTimeout(
+          () => void renewLock(),
+          Math.floor(this.adminQueueLeaseMs / 3),
+        );
+      }
+    };
+    heartbeat = setTimeout(
+      () => void renewLock(),
+      Math.floor(this.adminQueueLeaseMs / 3),
+    );
+
+    let result!: T;
+    let operationError: unknown;
+    let operationFailed = false;
+    try {
+      result = await operation();
+      if (lockLost) {
+        throw new ServiceUnavailableException(
+          'La coordination des requêtes admin a été interrompue.',
+        );
+      }
+    } catch (error) {
+      operationFailed = true;
+      operationError = error;
+    }
+
+    clearTimeout(heartbeat);
+    let releaseFailed = false;
+    try {
+      await client.eval(RELEASE_LOCK_SCRIPT, 1, this.adminQueueKey, token);
+    } catch (error) {
+      releaseFailed = true;
+      this.logOperationFailure('libération de la file admin', error);
+    }
+
+    if (operationFailed) throw operationError;
+    if (releaseFailed) {
+      throw new ServiceUnavailableException(
+        'Impossible de libérer la file des requêtes admin.',
+      );
+    }
+    return result;
   }
 
   /**

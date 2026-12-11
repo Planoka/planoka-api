@@ -96,7 +96,9 @@ export class AdminController {
     @Query('role') role?: Role,
     @Query('search') search?: string,
   ) {
-    return this.adminService.getUsers(+page, +limit, role, search);
+    return this.redis.runAdminDatabaseQueue(() =>
+      this.adminService.getUsers(+page, +limit, role, search),
+    );
   }
 
   @Get('users/:id')
@@ -155,7 +157,7 @@ export class AdminController {
   @ApiBearerAuth('Clerk JWT')
   @ApiOperation({ summary: 'Statistiques globales (KPIs)' })
   getStats() {
-    return this.adminService.getStats();
+    return this.redis.runAdminDatabaseQueue(() => this.adminService.getStats());
   }
 
   // ─── Signalements ──────────────────────────────────────────────
@@ -199,7 +201,9 @@ export class AdminController {
     @Query('limit') limit = '20',
     @Query('status') status?: string,
   ) {
-    return this.adminService.getPlans(+page, +limit, status);
+    return this.redis.runAdminDatabaseQueue(() =>
+      this.adminService.getPlans(+page, +limit, status),
+    );
   }
 
   @Patch('plans/:id')
