@@ -1,114 +1,324 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { EventType, FeedSource, Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
+import { FeedConfigurationService } from './feed-config.service';
+import { composeFeedPage, RankedFeedCandidate, scoreFeedCandidate } from './feed-ranking';
 
-const FEED_CACHE_TTL = 600; // 10 minutes (roadmap)
+const SESSION_TTL_SECONDS = 30 * 60;
+const MAX_LIMIT = 50;
+const CANDIDATE_LIMIT = 600;
+
+const feedPlanInclude = {
+  media: { orderBy: { position: 'asc' as const } },
+  categories: true,
+  user: { select: { id: true, nom: true, avatarUrl: true } },
+  _count: { select: { favorites: true, comments: true, boosts: true } },
+} satisfies Prisma.PlanInclude;
+
+type FeedPlan = Prisma.PlanGetPayload<{ include: typeof feedPlanInclude }>;
+type CandidateRef = { id: string; score: number };
+type PageEntry = { id: string; source: FeedSource; score: number };
 
 @Injectable()
 export class FeedService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly configuration: FeedConfigurationService,
   ) {}
 
-  /**
-   * Feed recommandé pour un utilisateur connecté.
-   * Score = fraîcheur (30j) + popularité comportementale + pertinence intérêts + bonus géographique
-   */
-  async getRecommended(clerkId: string) {
-    const cacheKey = `feed:recommended:${clerkId}`;
+  async getRecommended(
+    clerkId: string,
+    options: { page?: number; limit?: number; sessionId?: string; refresh?: boolean } = {},
+  ): Promise<{ plans: Array<FeedPlan & { source?: FeedSource }>; sessionId: string }> {
+    const page = options.page ?? 1;
+    const limit = options.limit ?? 20;
+    if (!Number.isInteger(page) || page < 1) {
+      throw new BadRequestException('page doit être un entier positif.');
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
+      throw new BadRequestException(`limit doit être compris entre 1 et ${MAX_LIMIT}.`);
+    }
 
-    const cached = await this.redis.get(cacheKey);
-    if (cached) return cached;
+    const sessionId = options.refresh || !options.sessionId
+      ? randomUUID()
+      : options.sessionId;
+    if (!/^[\w-]{1,80}$/.test(sessionId)) {
+      throw new BadRequestException('sessionId invalide.');
+    }
 
-    // 1. Récupérer l'utilisateur et ses intérêts
     const user = await this.prisma.user.findFirst({
       where: { OR: [{ clerkId }, { id: clerkId }] },
-      include: { interests: true },
+      include: {
+        interests: true,
+        following: { select: { followingId: true } },
+        preferences: { where: { hidden: true }, select: { categoryId: true } },
+        affinities: { select: { categoryId: true, score: true } },
+      },
     });
+    if (!user) throw new NotFoundException('Utilisateur introuvable');
 
-    const categoryIds = user?.interests.map((i) => i.categorieId) ?? [];
-    const userVille = user?.ville ?? null;
+    const { version, settings } = await this.configuration.getConfiguration();
+    if (!settings.enabled) {
+      return {
+        sessionId,
+        plans: await this.getLegacyRecommended(clerkId, user.ville, user.interests),
+      };
+    }
+    const revision = await this.redis.getFeedRevision();
+    const sessionKey = `feed:session:v2:${user.id}:${sessionId}:limit:${limit}:revision:${revision}:config:${version}`;
+    const cachedSession = await this.redis.get(sessionKey) as PageEntry[] | null;
+    let sessionEntries: PageEntry[];
 
-    // 2. Récupérer les 100 plans actifs des 30 derniers jours
+    if (cachedSession?.length) {
+      sessionEntries = cachedSession;
+    } else {
+      const seen = new Set(
+        await this.redis.getSetMembers(`feed:seen:${user.id}:${sessionId}`),
+      );
+      const persistedSeen = await this.prisma.userEvent.findMany({
+        where: {
+          userId: user.id,
+          sessionId,
+          eventType: { in: [EventType.IMPRESSION, EventType.VIEW] },
+        },
+        select: { planId: true },
+      });
+      for (const event of persistedSeen) seen.add(event.planId);
+      const pools = await this.getCandidatePools(
+        user,
+        seen,
+        revision,
+        version,
+        settings,
+      );
+      const candidateCount = Object.values(pools).reduce(
+        (total, pool) => total + pool.length,
+        0,
+      );
+      const selected = composeFeedPage(
+        pools,
+        candidateCount,
+        settings.feed,
+        `${user.id}:${sessionId}`,
+      );
+      sessionEntries = selected.map(({ id, source, score }) => ({ id, source, score }));
+      await this.redis.set(sessionKey, sessionEntries, SESSION_TTL_SECONDS);
+    }
+    const entries = sessionEntries.slice((page - 1) * limit, page * limit);
+
+    const plans = await this.prisma.plan.findMany({
+      where: {
+        id: { in: entries.map((entry) => entry.id) },
+        status: 'ACTIVE',
+      },
+      include: feedPlanInclude,
+    });
+    const byId = new Map(plans.map((plan) => [plan.id, plan]));
+    return {
+      sessionId,
+      plans: entries.flatMap((entry) => {
+        const plan = byId.get(entry.id);
+        return plan ? [{ ...plan, source: entry.source }] : [];
+      }),
+    };
+  }
+
+  private async getLegacyRecommended(
+    clerkId: string,
+    userVille: string | null,
+    interests: Array<{ categorieId: string }>,
+  ): Promise<FeedPlan[]> {
+    const cacheKey = `feed:recommended:${clerkId}`;
+    const cached = await this.redis.get(cacheKey);
+    if (Array.isArray(cached)) return cached as FeedPlan[];
+
     const since30d = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const plans = await this.prisma.plan.findMany({
       where: { status: 'ACTIVE', createdAt: { gte: since30d } },
       take: 100,
-      include: {
-        categories: true,
-        user: { select: { nom: true, avatarUrl: true } },
-        _count: { select: { favorites: true, comments: true, boosts: true } },
-      },
+      include: feedPlanInclude,
       orderBy: { createdAt: 'desc' },
     });
-
-    // 3. Calculer le score pour chaque plan
-    const scoredPlans = plans.map((plan) => {
-      const now = Date.now();
-      const ageInDays = (now - plan.createdAt.getTime()) / (1000 * 60 * 60 * 24);
-
-      // Fraîcheur : décrement progressif sur 30 jours (0-30 pts)
-      const freshness = Math.max(0, 30 - ageInDays);
-
-      // Popularité comportementale pondérée (0-40 pts)
-      const counts = (plan as any)._count;
+    const categoryIds = new Set(interests.map((interest) => interest.categorieId));
+    const scored = plans.map((plan) => {
+      const ageDays = (Date.now() - plan.createdAt.getTime()) / 86_400_000;
+      const freshness = Math.max(0, 30 - ageDays);
       const popularity = Math.min(
         40,
-        (counts?.favorites || 0) * 5 +  // fav x5
-        (counts?.boosts || 0) * 4 +      // boost x4
-        (counts?.comments || 0) * 1,     // view/comment x1
+        plan._count.favorites * 5 + plan._count.boosts * 4 + plan._count.comments,
       );
-
-      // Pertinence intérêts (0-20 pts)
-      const planCategoryIds = (plan.categories || []).map((c: any) => c.id);
-      const hasInterest = planCategoryIds.some((id: string) => categoryIds.includes(id));
-      const relevance = hasInterest ? 20 : 0;
-
-      // Bonus géographique +20% si même ville
-      const geoBonus =
-        userVille &&
-        (plan as any).ville &&
-        (plan as any).ville.toLowerCase() === userVille.toLowerCase()
-          ? 0.2
-          : 0;
-
-      const baseScore = freshness + popularity + relevance;
-      const finalScore = Math.round(baseScore * (1 + geoBonus));
-
-      return { ...plan, score: finalScore };
+      const relevance = plan.categories.some((category) => categoryIds.has(category.id)) ? 20 : 0;
+      const cityBonus =
+        userVille && plan.ville.toLowerCase() === userVille.toLowerCase() ? 0.2 : 0;
+      return {
+        plan,
+        score: Math.round((freshness + popularity + relevance) * (1 + cityBonus)),
+      };
     });
-
-    // 4. Trier et retourner les 20 meilleurs
-    const result = scoredPlans.sort((a, b) => b.score - a.score).slice(0, 20);
-
-    await this.redis.set(cacheKey, result, FEED_CACHE_TTL);
+    const result = scored
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 20)
+      .map(({ plan }) => plan);
+    await this.redis.set(cacheKey, result, 600);
     return result;
   }
 
-  /**
-   * Fallback pour visiteurs non connectés : top boosts de la semaine.
-   */
+  private async getCandidatePools(
+    user: {
+      id: string;
+      ville: string | null;
+      interests: Array<{ categorieId: string }>;
+      following: Array<{ followingId: string }>;
+      preferences: Array<{ categoryId: string }>;
+      affinities: Array<{ categoryId: string; score: number }>;
+    },
+    seen: Set<string>,
+    revision: number,
+    configVersion: number,
+    settings: Awaited<ReturnType<FeedConfigurationService['getConfiguration']>>['settings'],
+  ): Promise<Record<FeedSource, RankedFeedCandidate[]>> {
+    const sources = [FeedSource.INTEREST, FeedSource.FOLLOWING, FeedSource.DISCOVERY];
+    const cacheKeys = sources.map(
+      (source) =>
+        `feed:candidates:v2:${user.id}:${source}:${revision}:${configVersion}`,
+    );
+    const cached = await Promise.all(cacheKeys.map((key) => this.redis.get(key)));
+    const allCached = cached.every((pool) => Array.isArray(pool));
+    const explicitInterests = new Set(user.interests.map((interest) => interest.categorieId));
+    const hiddenCategories = new Set(user.preferences.map((preference) => preference.categoryId));
+    const affinity = new Map(user.affinities.map((item) => [item.categoryId, item.score]));
+    const followedUsers = new Set(user.following.map((follow) => follow.followingId));
+    let candidates: FeedPlan[];
+
+    if (allCached) {
+      const ids = [...new Set((cached as CandidateRef[][]).flat().map((candidate) => candidate.id))];
+      candidates = ids.length
+        ? await this.prisma.plan.findMany({
+            where: { id: { in: ids }, status: 'ACTIVE' },
+            include: feedPlanInclude,
+          })
+        : [];
+    } else {
+      const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      candidates = await this.prisma.plan.findMany({
+        where: {
+          status: 'ACTIVE',
+          createdAt: { gte: since },
+          userId: { not: user.id },
+        },
+        take: CANDIDATE_LIMIT,
+        orderBy: { createdAt: 'desc' },
+        include: feedPlanInclude,
+      });
+    }
+
+    const pools: Record<FeedSource, RankedFeedCandidate[]> = {
+      [FeedSource.INTEREST]: [],
+      [FeedSource.FOLLOWING]: [],
+      [FeedSource.DISCOVERY]: [],
+    };
+    const cachedIds = new Set<string>();
+
+    if (allCached) {
+      for (const [poolIndex, source] of sources.entries()) {
+        const refs = cached[poolIndex] as CandidateRef[];
+        const refById = new Map(refs.map((ref) => [ref.id, ref]));
+        for (const plan of candidates) {
+          const ref = refById.get(plan.id);
+          if (!ref || seen.has(plan.id)) continue;
+          pools[source].push({
+            ...plan,
+            createdAt: new Date(plan.createdAt),
+            score: ref.score,
+            source,
+          });
+          cachedIds.add(plan.id);
+        }
+      }
+      return pools;
+    }
+
+    const now = Date.now();
+    for (const plan of candidates) {
+      if (seen.has(plan.id)) continue;
+      const categoryIds = plan.categories.map((category) => category.id);
+      if (categoryIds.some((id) => hiddenCategories.has(id))) continue;
+
+      const hasInterest = categoryIds.some((id) => explicitInterests.has(id));
+      const hasAffinity = categoryIds.some((id) => (affinity.get(id) ?? 0) > 0.25);
+      const isFollowed = followedUsers.has(plan.userId);
+      const sameCity =
+        !!user.ville && plan.ville.toLocaleLowerCase() === user.ville.toLocaleLowerCase();
+      const base = {
+        ...plan,
+        score: 0,
+        source: FeedSource.DISCOVERY,
+      };
+      const score = scoreFeedCandidate(base, {
+        now,
+        seed: `${user.id}:${plan.id}`,
+        halfLifeHours: settings.feed.freshnessHalfLifeHours,
+        freshnessWeight: settings.feed.freshnessWeight,
+        popularityWeight: settings.feed.popularityWeight,
+        affinityWeight: settings.feed.affinityWeight,
+        affinity: categoryIds.reduce((total, id) => total + (affinity.get(id) ?? 0), 0),
+        sameCity,
+      });
+      const ranked = { ...base, score };
+
+      if (explicitInterests.size === 0 && !isFollowed) {
+        pools[sameCity ? FeedSource.INTEREST : FeedSource.DISCOVERY].push(ranked);
+      } else if (hasInterest) {
+        pools[FeedSource.INTEREST].push({ ...ranked, source: FeedSource.INTEREST });
+      } else if (isFollowed) {
+        pools[FeedSource.FOLLOWING].push({ ...ranked, source: FeedSource.FOLLOWING });
+      } else {
+        pools[FeedSource.DISCOVERY].push({ ...ranked, source: FeedSource.DISCOVERY });
+      }
+      cachedIds.add(plan.id);
+    }
+
+    for (const [index, source] of sources.entries()) {
+      const sorted = pools[source].sort((a, b) => b.score - a.score);
+      const windowed = this.selectAdaptiveWindow(sorted);
+      const refs = windowed
+        .slice(0, CANDIDATE_LIMIT)
+        .map(({ id, score }) => ({ id, score }));
+      pools[source] = windowed.slice(0, CANDIDATE_LIMIT);
+      await this.redis.set(cacheKeys[index], refs, settings.candidateTtlSeconds);
+    }
+    return pools;
+  }
+
+  private selectAdaptiveWindow(
+    candidates: RankedFeedCandidate[],
+  ): RankedFeedCandidate[] {
+    for (const days of [7, 14, 30]) {
+      const cutoff = Date.now() - days * 86_400_000;
+      const eligible = candidates.filter(
+        (candidate) => candidate.createdAt.getTime() >= cutoff,
+      );
+      if (eligible.length >= 30 || days === 30) return eligible;
+    }
+    return candidates;
+  }
+
   async getTopWeekly() {
     const cacheKey = 'feed:top_weekly';
-
     const cached = await this.redis.get(cacheKey);
     if (cached) return cached;
 
     const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-
     const plans = await this.prisma.plan.findMany({
       where: { status: 'ACTIVE', createdAt: { gte: since7d } },
       take: 20,
-      include: {
-        categories: true,
-        user: { select: { nom: true, avatarUrl: true } },
-        _count: { select: { favorites: true, comments: true, boosts: true } },
-      },
+      include: feedPlanInclude,
       orderBy: { boostsCount: 'desc' },
     });
-
-    await this.redis.set(cacheKey, plans, FEED_CACHE_TTL);
+    await this.redis.set(cacheKey, plans, 600);
     return plans;
   }
 }

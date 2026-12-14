@@ -41,6 +41,7 @@ async function bootstrap() {
     .addTag('users', 'Profils utilisateurs')
     .addTag('plans', 'Plans / événements')
     .addTag('feed', 'Feed recommandé')
+    .addTag('reels', 'Feed Reels et événements de visionnage')
     .addTag('interactions', 'Boosts & favoris')
     .addTag('comments', 'Commentaires')
     .addTag('categories', 'Catégories')

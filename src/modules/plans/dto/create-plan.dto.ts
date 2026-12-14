@@ -1,5 +1,20 @@
-import { IsString, IsNotEmpty, IsOptional, IsArray, IsUUID, IsNumber, Min, Max, IsEnum } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsEnum,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 import { LocationSource } from '@prisma/client';
+import { PlanMediaDto } from './plan-media.dto';
 
 export class CreatePlanDto {
   @IsString()
@@ -30,16 +45,16 @@ export class CreatePlanDto {
   @IsEnum(LocationSource)
   locationSource?: LocationSource;
 
+  @IsOptional()
   @IsArray()
-  @IsOptional()
-  @IsString({ each: true })
-  images?: string[];
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => PlanMediaDto)
+  media?: PlanMediaDto[];
 
-  // Si on a des images, videoUrl doit être vide, et vice-versa.
-  // Validation simple : la vidéo est optionnelle, mais on peut ajouter une logique custom.
   @IsOptional()
-  @IsString()
-  videoUrl?: string;
+  @IsBoolean()
+  showInReels?: boolean;
 
   @IsArray()
   @IsUUID(undefined, { each: true })

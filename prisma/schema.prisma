@@ -46,6 +46,48 @@ enum EventType {
   FAVORITE
   SHARE
   COMMENT
+  IMPRESSION
+  COMPLETE
+  REPLAY
+  SKIP
+  PLAN_CLICK
+  SLIDE_ADVANCE
+}
+
+enum ReelFormat {
+  NONE
+  VIDEO
+  PHOTOS
+}
+
+enum PlanMediaType {
+  VIDEO
+  PHOTO
+}
+
+enum MediaProcessingStatus {
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum UsageSurface {
+  FEED
+  REELS
+  MAP
+  SEARCH
+}
+
+enum FeedSource {
+  INTEREST
+  FOLLOWING
+  DISCOVERY
+}
+
+enum ReelLaunchStatus {
+  SAMPLE
+  WIDENED
+  STOPPED
 }
 
 enum ReportReason {
@@ -84,6 +126,8 @@ model User {
   favorites Favorite[]
   comments  Comment[]
   interests UserInterest[]
+  preferences UserCategoryPreference[]
+  affinities UserCategoryAffinity[]
   events    UserEvent[]
   reports   Report[]
 
@@ -105,6 +149,8 @@ model Category {
 
   plans     Plan[]
   interests UserInterest[]
+  preferences UserCategoryPreference[]
+  affinities UserCategoryAffinity[]
 
   @@map("categories")
 }
@@ -118,8 +164,12 @@ model Plan {
   latitude      Float?
   longitude     Float?
   locationSource LocationSource @default(CITY) @map("location_source")
-  images        String[]   @default([])
-  videoUrl      String?    @map("video_url")
+  images        String[]   @default([]) @ignore
+  videoUrl      String?    @map("video_url") @ignore
+  reelFormat    ReelFormat @default(NONE) @map("reel_format")
+  showInReels   Boolean    @default(true) @map("show_in_reels")
+  reelDurationMs Int?      @map("reel_duration_ms")
+  reelReadyAt   DateTime?  @map("reel_ready_at")
   boostsCount   Int        @default(0) @map("boosts_count")
   commentsCount Int        @default(0) @map("comments_count")
   sharesCount   Int        @default(0) @map("shares_count")
@@ -136,8 +186,12 @@ model Plan {
   comments  Comment[]
   reports   Report[]
   events    UserEvent[]
+  media     PlanMedia[]
+  reelMetric ReelMetric?
+  reelLaunch ReelLaunch?
 
   @@index([status, createdAt(sort: Desc)])
+  @@index([status, reelFormat, reelReadyAt])
   @@index([userId])
   @@index([ville])
   @@index([latitude, longitude])
@@ -207,6 +261,13 @@ model UserEvent {
   planId          String    @map("plan_id")
   eventType       EventType @map("event_type")
   durationSeconds Int?      @map("duration_seconds")
+  surface         UsageSurface?
+  watchMs         Int?      @map("watch_ms")
+  durationMs      Int?      @map("duration_ms")
+  mediaIndex      Int?      @map("media_index")
+  sessionId       String?   @map("session_id")
+  feedSource      FeedSource? @map("feed_source")
+  clientEventId   String?   @map("client_event_id")
   createdAt       DateTime  @default(now()) @map("created_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -214,7 +275,115 @@ model UserEvent {
 
   @@index([userId, eventType])
   @@index([planId])
+  @@index([surface, eventType, createdAt])
+  @@index([planId, surface, createdAt])
+  @@index([userId, sessionId, createdAt])
+  @@unique([userId, clientEventId])
   @@map("user_events")
+}
+
+model PlanMedia {
+  id               String                @id @default(uuid())
+  planId           String                @map("plan_id")
+  type             PlanMediaType
+  position         Int
+  url              String
+  publicId         String?               @map("public_id")
+  width            Int?
+  height           Int?
+  durationMs       Int?                  @map("duration_ms")
+  streamUrl        String?               @map("stream_url")
+  posterUrl        String?               @map("poster_url")
+  processingStatus MediaProcessingStatus @default(PROCESSING) @map("processing_status")
+  createdAt        DateTime              @default(now()) @map("created_at")
+  updatedAt        DateTime              @updatedAt @map("updated_at")
+
+  plan Plan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@unique([planId, position])
+  @@index([planId, position])
+  @@index([publicId])
+  @@map("plan_media")
+}
+
+model UserCategoryPreference {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  categoryId  String   @map("category_id")
+  hidden      Boolean  @default(false)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, categoryId])
+  @@index([userId, hidden])
+  @@map("user_category_preferences")
+}
+
+model UserCategoryAffinity {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  categoryId  String   @map("category_id")
+  score       Float    @default(0)
+  signalCount Int      @default(0) @map("signal_count")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, categoryId])
+  @@index([userId, score(sort: Desc)])
+  @@map("user_category_affinities")
+}
+
+model FeedConfiguration {
+  id          String   @id @default("default")
+  version     Int      @default(1)
+  settings    Json
+  updatedById String?  @map("updated_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("feed_configurations")
+}
+
+model ReelMetric {
+  planId           String   @id @map("plan_id")
+  impressions      Int      @default(0)
+  completions      Int      @default(0)
+  watchedRatioSum  Float    @default(0) @map("watched_ratio_sum")
+  shares           Int      @default(0)
+  favorites        Int      @default(0)
+  boosts           Int      @default(0)
+  planClicks       Int      @default(0) @map("plan_clicks")
+  replays          Int      @default(0)
+  skips            Int      @default(0)
+  earlySkips       Int      @default(0) @map("early_skips")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  plan Plan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@map("reel_metrics")
+}
+
+model ReelLaunch {
+  planId             String          @id @map("plan_id")
+  status             ReelLaunchStatus @default(SAMPLE)
+  targetUserIds      String[]         @default([]) @map("target_user_ids")
+  targetSize         Int              @default(100) @map("target_size")
+  impressions        Int              @default(0)
+  completionRate     Float?            @map("completion_rate")
+  engagementRate     Float?            @map("engagement_rate")
+  startedAt          DateTime          @default(now()) @map("started_at")
+  evaluatedAt        DateTime?         @map("evaluated_at")
+  updatedAt          DateTime          @updatedAt @map("updated_at")
+
+  plan Plan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@index([status, startedAt])
+  @@map("reel_launches")
 }
 
 model Report {

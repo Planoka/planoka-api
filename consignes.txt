@@ -1,0 +1,61 @@
+You are a senior backend architect working on the Planoka API (NestJS, TypeScript, Prisma, PostgreSQL, Redis, Clerk auth, Cloudinary media, Resend emails, Expo push; consumed by an Expo/React Native mobile app and a Next.js admin dashboard). Routes are prefixed with /api and documented with Swagger on /docs.
+
+GOAL: I want you to (1) understand the changes below by analyzing the existing codebase, and (2) produce a detailed IMPLEMENTATION PLAN. DO NOT WRITE FEATURE CODE YET. Only analyze, then plan. Write the plan in French (identifiers, code snippets and file paths stay in English). If you are in agent mode, also save it as docs/feed-reels-implementation-plan.md.
+
+═══ STEP 1: ANALYZE THE CURRENT CODEBASE (read before planning) ═══
+Inspect the workspace and report, with file paths:
+- Prisma schema: Plan, PlanMedia (or equivalent), Category, User, Follow, interests, favorites, boosts, shares, comments, usage events, reports, statuses (en attente / actif / rejeté / archivé).
+- The existing recommended feed ("fil recommandé"): service, controller, scoring (freshness, popularity, interests, city), Redis caching strategy, pagination, the public ranking of most boosted recent plans, the admin "refresh feed cache" operation.
+- Media handling: upload/delete, Cloudinary integration, how videos and images are stored, current validation rules.
+- Usage events: how views/boosts/favorites/shares/comments (with optional duration) are recorded and used.
+- Existing indexes, Redis key conventions, module structure, DTO/validation conventions, error format, test setup.
+Summarize findings in a short "current state" section and point out anything that contradicts the assumptions below.
+
+═══ STEP 2: CHANGES TO IMPLEMENT ═══
+
+A) PERSONALIZED FEED WITH RATIOS (evolution of the existing feed)
+Goal: for a logged-in user, each page mixes three pools, with configurable ratios (default 50/25/25):
+- INTEREST (50%): recent plans (window 7 days, widening to 14 then 30 if the pool is too small) in the user's interest categories.
+- FOLLOWING (25%): recent plans from accounts the user follows.
+- DISCOVERY (25%): popular plans OUTSIDE the user's interests, preferring "adjacent" categories (categories the user interacted with implicitly, or co-engaged by similar users), excluding categories the user hid.
+Rules:
+- Exclude: the user's own plans, already seen plans (Redis "seen" set per user + feed session, TTL ~30 min, `refresh=true` starts a new session), plans from blocked/hidden sources if such concepts exist, non-ACTIVE plans.
+- Score inside a pool: freshness (exponential decay, half-life 48–72h), popularity (log(1 + 3·boosts + 2·favorites + 4·shares + comments)), affinity (explicit interests + implicit weights learned from usage events), city bonus (x1.2), random jitter ±10%. Weights must be configurable.
+- Quotas with redistribution: if a pool is short, redistribute leftover to INTEREST then DISCOVERY. Cold start (no interests/follows): city trending then global trending.
+- "Organized disorder": after selection, order with a SEEDED shuffle (seed = userId + feedSession + page) under constraints: no more than 2 consecutive items from the same pool, no 2 consecutive same author or same category, max 2 plans per author per page, position 1 reserved to a strong INTEREST/FOLLOWING plan, DISCOVERY never at position 1 and preferably in positions 3–5. Result must be stable during pagination.
+- Caching: do NOT cache the final page anymore; cache per-user candidate pools (TTL 2–5 min) and assemble on each request. Keep the admin "refresh cache" operation working.
+- Each returned item carries `source` (INTEREST | FOLLOWING | DISCOVERY). Ratios and weights live in a config table editable from the admin (no redeploy), cached in Redis.
+- Keep the existing public "most boosted recent plans" ranking untouched. Keep backward compatibility of the existing feed endpoint or version it, and tell me which.
+
+B) REELS = PLANS WITH VIDEO OR MULTIPLE PHOTOS (no separate Reel entity)
+Existing media rules (confirmed): a plan has at most ONE video, OR one or several photos. Mixing photos and video does NOT exist. Enforce this server-side on create/update.
+- Eligibility: plan with 1 video (once processing is READY) => reelFormat VIDEO; plan with N photos where N >= MIN_PHOTOS (configurable, default 2) => reelFormat PHOTOS (slideshow); otherwise NONE.
+- Plan gets: `reelFormat` enum (NONE | VIDEO | PHOTOS), `showInReels` boolean (default true, author can opt out), `reelDurationMs` (video: real duration; photos: count x ~3s), `reelReadyAt`. Index on (status, reelFormat, reelReadyAt). Media gets: position, width, height, durationMs, streamUrl (HLS), posterUrl, processingStatus (PROCESSING | READY | FAILED).
+- Recompute reelFormat on: plan create/update, media add/remove/reorder, and in the Cloudinary processing-complete webhook (video). Photos are eligible immediately; a video plan stays out of reels (but stays in the normal feed) until the video is READY. Provide a backfill script for existing plans.
+- New endpoint `GET /api/reels/feed?limit=8&sessionId=` returning ACTIVE plans with reelFormat != NONE and showInReels = true, in a player-ready payload (planId, reelFormat, media[] with url/type/width/height/posterUrl/streamUrl, title, ville, categories, author, counters, viewerState {boosted, favorited}, source). "Voir le plan" simply opens the existing plan detail.
+- Reels ranking differs from the plan feed: optimize watch behavior. Signals: completion rate, average watched ratio, replays, shares, boosts/favorites, plan-detail clicks; skip before 2s is negative. Starting score: 0.35·completion + 0.25·watchedRatio + 0.20·shares + 0.10·favorites + 0.10·planClicks, with Bayesian smoothing for low sample sizes, a freshness factor with longer half-life (5–7 days) and a city bonus. Normalize scores PER FORMAT (video vs video, photos vs photos) and keep a configurable minimum quota of each format per page.
+- Same 3-pool ratio mechanism as the feed but configurable separately (suggested default 50% interests/city, 20% following, 30% discovery), same seeded organized-disorder rules (same author spaced by at least 5 reels, no repeated plan).
+- New-plan launch: a new eligible plan is first shown to a small sample (50–100 users targeted by city/interests); if completion and engagement exceed configurable thresholds, widen its audience.
+- Shared seen set between the plan feed and reels feed.
+- Events: extend usage events with `surface` (FEED | REELS | MAP | SEARCH) and types IMPRESSION, VIEW, COMPLETE, REPLAY, SKIP, PLAN_CLICK, SLIDE_ADVANCE with watchMs, durationMs, mediaIndex. Add a BATCH endpoint `POST /api/reels/events` (mobile data savings). Keep reels counters separate from the plan popularity counters.
+- Moderation: reuse the existing plan moderation (same object). Only the admin dashboard needs a "Format" filter (Video / Photos), media preview in the detail drawer and a KPI "plans éligibles reels".
+
+OUT OF SCOPE for now (do not plan implementation, just list "future hooks" if relevant): notifications routes, onboarding, user blocking, sponsored plans.
+
+═══ STEP 3: THE IMPLEMENTATION PLAN (deliverable) ═══
+Produce a structured plan with these sections:
+1. Current state analysis (with file paths) and contradictions with my assumptions.
+2. Gap analysis: what exists vs what is needed, per feature (A and B).
+3. Data model: exact Prisma changes (new fields, enums, tables, indexes, config table), migration strategy (non-breaking, zero downtime), and the backfill script design.
+4. Backend work breakdown by module/file: services, controllers, DTOs, guards, jobs/cron (counter aggregation, candidate-pool warmup), webhook changes. For each task: files to create/modify, description, dependencies.
+5. API contract: every new/changed endpoint with method, path, auth, query/body, response example, error cases, Swagger annotations. State clearly what stays backward compatible.
+6. Redis design: key names, structure, TTLs, invalidation rules for candidate pools, seen sets, config cache.
+7. Algorithms: clear pseudo-code for pool building, scoring, quota redistribution, constrained seeded interleaving, reels ranking and new-plan sample launch.
+8. Analytics/events: schema changes, batching, aggregation of counters, and the metrics to track (CTR and favorite rate per pool, discovery conversion, completion, session length, D1/D7 retention).
+9. Impact on other clients: list of changes needed in the Expo mobile app (reels screen with video player and photo slideshow, data-saver mode, creation form with exclusive video/photos choice, "reels preview") and in the Next.js admin dashboard (ratios config page, format filter, media preview, KPIs). Only a checklist, no detailed design.
+10. Testing strategy: unit tests (scoring, quotas, interleaving constraints, computeReelFormat), integration tests (endpoints, webhook), load/perf targets (feed p95 target, query budget, no N+1), and edge cases (new user, no follows, tiny city, all plans seen, video still processing, plan switched from video to photos).
+11. Phased delivery: ordered phases (e.g. Phase 1 data model + backfill + eligibility; Phase 2 feed ratios; Phase 3 reels feed + events; Phase 4 reels ranking + sample launch; Phase 5 admin/mobile adjustments), each with scope, dependencies, acceptance criteria, rough effort estimate (S/M/L), and a rollback path. Put new behavior behind feature flags.
+12. Risks and mitigations (performance, cache consistency, Cloudinary costs/bandwidth, cold start, inconsistent media rules, event volume).
+13. Open questions: list at most 8 precise questions that block or change the plan. Still deliver the full plan using explicit assumptions, and mark each assumption clearly.
+
+Constraints: follow the project's existing conventions (module structure, DTO validation, error format, naming); do not introduce new heavy dependencies without justification; keep everything reversible; never break existing endpoints used by the mobile app and the admin dashboard.

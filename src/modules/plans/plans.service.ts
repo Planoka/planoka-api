@@ -1,11 +1,46 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { LocationSource, MediaProcessingStatus, PlanMediaType, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../redis/redis.service';
 import { CreatePlanDto } from './dto/create-plan.dto';
 import { UpdatePlanDto } from './dto/update-plan.dto';
+import { assertExclusiveMedia, computeReelFormat } from './reel-format';
+import { FeedConfigurationService } from '../feed/feed-config.service';
 
 @Injectable()
 export class PlansService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private readonly redis: RedisService,
+    private readonly configuration: FeedConfigurationService,
+  ) {}
+
+  private normalizeMedia(media: CreatePlanDto['media'] = []) {
+    const inputs = media ?? [];
+    assertExclusiveMedia(
+      inputs.map((item) => ({
+        type: item.type,
+        processingStatus:
+          item.type === PlanMediaType.PHOTO
+            ? MediaProcessingStatus.READY
+            : MediaProcessingStatus.PROCESSING,
+        durationMs: item.durationMs,
+      })),
+    );
+
+    const sorted = [...inputs].sort((a, b) => a.position - b.position);
+    if (sorted.some((item, index) => item.position !== index)) {
+      throw new BadRequestException('Les positions des médias doivent être uniques et commencer à zéro.');
+    }
+
+    return sorted.map((item) => ({
+      ...item,
+      processingStatus:
+        item.type === PlanMediaType.PHOTO
+          ? MediaProcessingStatus.READY
+          : MediaProcessingStatus.PROCESSING,
+    }));
+  }
 
   private cityCoordinates(ville: string) {
     const cities: Record<string, { lat: number; lng: number }> = {
@@ -81,6 +116,7 @@ export class PlansService {
       this.prisma.plan.findMany({
         where,
         include: {
+          media: { orderBy: { position: 'asc' } },
           categories: true,
           user: { select: { id: true, nom: true, avatarUrl: true } },
           _count: { select: { favorites: true, comments: true, boosts: true } },
@@ -105,41 +141,50 @@ export class PlansService {
   async create(clerkId: string, dto: CreatePlanDto) {
     const user = await this.prisma.findUserByIdOrClerkId(clerkId);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
-
-    if (dto.images && dto.images.length > 0 && dto.videoUrl) {
-      throw new BadRequestException('Un plan ne peut pas avoir à la fois des images et une vidéo');
-    }
+    const media = this.normalizeMedia(dto.media);
+    const config = await this.configuration.getConfiguration();
+    const eligibility = computeReelFormat(media, new Date(), {
+      minPhotos: config.settings.minPhotos,
+      photoSlideDurationMs: config.settings.photoSlideDurationMs,
+    });
 
     const fallback = dto.latitude === undefined || dto.longitude === undefined
       ? this.cityFallback(dto.ville, `${dto.titre}:${dto.ville}`)
       : null;
 
-    return this.prisma.plan.create({
+    const plan = await this.prisma.plan.create({
       data: {
         titre: dto.titre,
         description: dto.description,
         ville: dto.ville,
         latitude: dto.latitude ?? fallback?.latitude,
         longitude: dto.longitude ?? fallback?.longitude,
-        locationSource: dto.latitude !== undefined && dto.longitude !== undefined ? 'GPS' : 'CITY',
-        images: dto.images || [],
-        videoUrl: dto.videoUrl || null,
+        locationSource: dto.latitude !== undefined && dto.longitude !== undefined
+          ? LocationSource.GPS
+          : LocationSource.CITY,
+        showInReels: dto.showInReels ?? true,
+        ...eligibility,
         userId: user.id,
+        media: { create: media },
         categories: {
           connect: dto.categoryIds.map(id => ({ id })),
         },
       },
       include: {
+        media: { orderBy: { position: 'asc' } },
         categories: true,
         user: { select: { id: true, nom: true, avatarUrl: true } },
       },
     });
+    await this.redis.bumpFeedRevision();
+    return plan;
   }
 
   async findOne(id: string) {
     const plan = await this.prisma.plan.findUnique({
       where: { id },
       include: {
+        media: { orderBy: { position: 'asc' } },
         categories: true,
         user: { select: { id: true, nom: true, avatarUrl: true } },
         _count: { select: { favorites: true, comments: true, boosts: true } },
@@ -154,39 +199,57 @@ export class PlansService {
     const user = await this.prisma.findUserByIdOrClerkId(clerkId);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
-    const plan = await this.prisma.plan.findUnique({ where: { id } });
+    const plan = await this.prisma.plan.findUnique({
+      where: { id },
+      include: { media: { orderBy: { position: 'asc' } } },
+    });
     if (!plan) throw new NotFoundException('Plan introuvable');
 
     if (plan.userId !== user.id) {
       throw new ForbiddenException('Vous n\'êtes pas l\'auteur de ce plan');
     }
 
-    if (dto.images && dto.images.length > 0 && dto.videoUrl) {
-      throw new BadRequestException('Un plan ne peut pas avoir à la fois des images et une vidéo');
-    }
+    const media = dto.media === undefined ? undefined : this.normalizeMedia(dto.media);
+    const config = media === undefined ? null : await this.configuration.getConfiguration();
+    const eligibility =
+      media === undefined
+        ? undefined
+        : computeReelFormat(media, new Date(), {
+            minPhotos: config!.settings.minPhotos,
+            photoSlideDurationMs: config!.settings.photoSlideDurationMs,
+          });
 
-    const updateData: any = {
-      titre: dto.titre,
-      description: dto.description,
-      ville: dto.ville,
-      images: dto.images,
-      videoUrl: dto.videoUrl,
-      latitude: dto.latitude,
-      longitude: dto.longitude,
-      locationSource: dto.latitude !== undefined && dto.longitude !== undefined ? 'GPS' : undefined,
+    const updateData: Prisma.PlanUpdateInput = {
+      ...(dto.titre !== undefined ? { titre: dto.titre } : {}),
+      ...(dto.description !== undefined ? { description: dto.description } : {}),
+      ...(dto.ville !== undefined ? { ville: dto.ville } : {}),
+      ...(dto.latitude !== undefined ? { latitude: dto.latitude } : {}),
+      ...(dto.longitude !== undefined ? { longitude: dto.longitude } : {}),
+      ...(dto.latitude !== undefined && dto.longitude !== undefined
+        ? { locationSource: LocationSource.GPS }
+        : {}),
+      ...(dto.showInReels !== undefined ? { showInReels: dto.showInReels } : {}),
+      ...(eligibility ?? {}),
+      ...(media === undefined
+        ? {}
+        : {
+            media: {
+              deleteMany: {},
+              create: media,
+            },
+          }),
+      ...(dto.categoryIds !== undefined
+        ? { categories: { set: dto.categoryIds.map((id) => ({ id })) } }
+        : {}),
     };
 
-    if (dto.categoryIds) {
-      updateData.categories = {
-        set: dto.categoryIds.map(id => ({ id })),
-      };
-    }
-
-    return this.prisma.plan.update({
+    const updated = await this.prisma.plan.update({
       where: { id },
       data: updateData,
-      include: { categories: true },
+      include: { categories: true, media: { orderBy: { position: 'asc' } } },
     });
+    await this.redis.bumpFeedRevision();
+    return updated;
   }
 
   async remove(id: string, clerkId: string) {
@@ -201,6 +264,7 @@ export class PlansService {
     }
 
     await this.prisma.plan.delete({ where: { id } });
+    await this.redis.bumpFeedRevision();
     return { success: true, message: 'Plan supprimé avec succès' };
   }
 

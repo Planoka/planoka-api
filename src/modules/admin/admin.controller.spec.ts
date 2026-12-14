@@ -6,6 +6,7 @@ import { RedisService } from '../../redis/redis.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RolesGuard } from '../auth/roles.guard';
 import { Role } from '@prisma/client';
+import { FeedConfigurationService } from '../feed/feed-config.service';
 
 describe('AdminController', () => {
   let controller: AdminController;
@@ -49,6 +50,7 @@ describe('AdminController', () => {
         { provide: AdminService, useValue: adminService },
         { provide: ReportsService, useValue: reportsService },
         { provide: RedisService, useValue: redisService },
+        { provide: FeedConfigurationService, useValue: {} },
         { provide: PrismaService, useValue: {} },
       ],
     })

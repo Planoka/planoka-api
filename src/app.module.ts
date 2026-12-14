@@ -17,6 +17,7 @@ import { ReportsModule } from './modules/reports/reports.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { SearchModule } from './modules/search/search.module';
+import { ReelsModule } from './modules/reels/reels.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { SearchModule } from './modules/search/search.module';
     AdminModule,
     NotificationsModule,
     SearchModule,
+    ReelsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

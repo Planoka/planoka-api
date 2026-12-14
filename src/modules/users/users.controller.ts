@@ -4,6 +4,7 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import { Public } from '../auth/roles.decorator';
 import { SetInterestsDto } from './dto/set-interests.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { SetCategoryHiddenDto } from './dto/set-category-hidden.dto';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
 @ApiTags('users')
@@ -37,6 +38,15 @@ export class UsersController {
     @Body() dto: SetInterestsDto,
   ) {
     return this.usersService.setMyInterests(user.clerkId, dto.categoryIds);
+  }
+
+  @Patch('me/categories/:categoryId/hidden')
+  setCategoryHidden(
+    @CurrentUser() user: { clerkId: string },
+    @Param('categoryId') categoryId: string,
+    @Body() dto: SetCategoryHiddenDto,
+  ) {
+    return this.usersService.setCategoryHidden(user.clerkId, categoryId, dto.hidden);
   }
 
   // ── Follow / Unfollow ──────────────────────────────────────────

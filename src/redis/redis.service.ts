@@ -233,6 +233,41 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async getSetMembers(key: string): Promise<string[]> {
+    if (!this.client) return [];
+    try {
+      return await this.client.smembers(key);
+    } catch (error) {
+      this.logOperationFailure('lecture du set', error);
+      return [];
+    }
+  }
+
+  async addToSet(key: string, values: string[], ttlSeconds: number): Promise<void> {
+    if (!this.client || values.length === 0) return;
+    try {
+      await this.client.sadd(key, ...values);
+      await this.client.expire(key, ttlSeconds);
+    } catch (error) {
+      this.logOperationFailure('écriture du set', error);
+    }
+  }
+
+  async getFeedRevision(): Promise<number> {
+    const revision = await this.get('feed:revision');
+    return typeof revision === 'number' && Number.isSafeInteger(revision) ? revision : 0;
+  }
+
+  async bumpFeedRevision(): Promise<number> {
+    if (!this.client) return 0;
+    try {
+      return await this.client.incr('feed:revision');
+    } catch (error) {
+      this.logOperationFailure('incrément de révision du feed', error);
+      return this.getFeedRevision();
+    }
+  }
+
   /**
    * Recherche des clés correspondant à un pattern (ex: 'feed:*')
    */

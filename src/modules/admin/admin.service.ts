@@ -14,7 +14,7 @@ import { AdminLoginDto } from './dto/admin-login.dto';
 import { CreateAdminUserDto } from './dto/create-admin-user.dto';
 import { AssignRoleDto } from './dto/assign-role.dto';
 import { UpdateAdminUserDto } from './dto/update-admin-user.dto';
-import { Role, Prisma } from '@prisma/client';
+import { PlanStatus, ReelFormat, Role, Prisma } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 
 @Injectable()
@@ -461,13 +461,19 @@ export class AdminService {
   }
 
   // ─── Liste des plans pour modération ──────────────────────────
-  async getPlans(page = 1, limit = 20, status?: string) {
+  async getPlans(page = 1, limit = 20, status?: string, format?: ReelFormat) {
     const skip = (page - 1) * limit;
-    const where = status ? { status: status as any } : {};
+    const where: Prisma.PlanWhereInput = {};
+    if (status) where.status = status as PlanStatus;
+    if (format) where.reelFormat = format;
     const [data, total] = await Promise.all([
       this.prisma.plan.findMany({
         where,
-        include: { user: { select: { nom: true, email: true } }, categories: true },
+        include: {
+          user: { select: { nom: true, email: true } },
+          categories: true,
+          media: { orderBy: { position: 'asc' } },
+        },
         orderBy: { createdAt: 'desc' },
         skip,
         take: limit,
@@ -480,5 +486,37 @@ export class AdminService {
   // ─── Modérer un plan (changer status / featured) ──────────────
   async updatePlan(id: string, data: { status?: string; isFeatured?: boolean }) {
     return this.prisma.plan.update({ where: { id }, data: data as any });
+  }
+
+  async getReelStats() {
+    const where = {
+      status: 'ACTIVE' as const,
+      showInReels: true,
+      reelFormat: { not: ReelFormat.NONE },
+    };
+    const [eligible, byFormat, processing] = await Promise.all([
+      this.prisma.plan.count({ where }),
+      this.prisma.plan.groupBy({
+        by: ['reelFormat'],
+        where,
+        _count: { id: true },
+      }),
+      this.prisma.planMedia.groupBy({
+        by: ['processingStatus'],
+        where: { type: 'VIDEO' },
+        _count: { id: true },
+      }),
+    ]);
+    return {
+      eligible,
+      byFormat: byFormat.map((entry) => ({
+        format: entry.reelFormat,
+        count: entry._count.id,
+      })),
+      videoProcessing: processing.map((entry) => ({
+        status: entry.processingStatus,
+        count: entry._count.id,
+      })),
+    };
   }
 }

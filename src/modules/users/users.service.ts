@@ -1,10 +1,14 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { RedisService } from '../../redis/redis.service';
 
 @Injectable()
 export class UsersService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private readonly redis: RedisService,
+  ) {}
 
   async getMyProfile(clerkId: string) {
     const user = await this.prisma.user.findFirst({
@@ -30,10 +34,12 @@ export class UsersService {
     const user = await this.prisma.findUserByIdOrClerkId(clerkId);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
-    return this.prisma.user.update({
+    const updated = await this.prisma.user.update({
       where: { id: user.id },
       data: dto,
     });
+    if (dto.ville !== undefined) await this.redis.bumpFeedRevision();
+    return updated;
   }
 
   async getPublicProfile(userId: string, viewerClerkId?: string) {
@@ -92,6 +98,7 @@ export class UsersService {
       include: {
         plan: {
           include: {
+            media: { orderBy: { position: 'asc' } },
             categories: true,
             user: { select: { id: true, nom: true, avatarUrl: true } },
           },
@@ -112,8 +119,21 @@ export class UsersService {
         data: categoryIds.map((categoryId) => ({ userId: user.id, categorieId: categoryId })),
       });
     }
+    await this.redis.bumpFeedRevision();
 
     return { success: true, message: 'Intérêts mis à jour avec succès' };
+  }
+
+  async setCategoryHidden(clerkId: string, categoryId: string, hidden: boolean) {
+    const user = await this.prisma.findUserByIdOrClerkId(clerkId);
+    if (!user) throw new NotFoundException('Utilisateur introuvable');
+    await this.prisma.userCategoryPreference.upsert({
+      where: { userId_categoryId: { userId: user.id, categoryId } },
+      create: { userId: user.id, categoryId, hidden },
+      update: { hidden },
+    });
+    await this.redis.bumpFeedRevision();
+    return { categoryId, hidden };
   }
 
   // ── Follow / Unfollow ─────────────────────────────────────────
@@ -134,11 +154,13 @@ export class UsersService {
 
     if (existing) {
       await this.prisma.follow.delete({ where: { id: existing.id } });
+      await this.redis.bumpFeedRevision();
       return { following: false, message: 'Abonnement retiré' };
     } else {
       await this.prisma.follow.create({
         data: { followerId: viewer.id, followingId: targetUserId },
       });
+      await this.redis.bumpFeedRevision();
       return { following: true, message: 'Abonné avec succès' };
     }
   }

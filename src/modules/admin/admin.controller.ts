@@ -11,6 +11,7 @@ import {
   HttpCode,
   HttpStatus,
   Ip,
+  BadRequestException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -29,7 +30,8 @@ import { AdminLoginDto } from './dto/admin-login.dto';
 import { CreateAdminUserDto } from './dto/create-admin-user.dto';
 import { AssignRoleDto } from './dto/assign-role.dto';
 import { UpdateAdminUserDto } from './dto/update-admin-user.dto';
-import { Role } from '@prisma/client';
+import { ReelFormat, Role } from '@prisma/client';
+import { FeedConfigurationService } from '../feed/feed-config.service';
 
 @ApiTags('admin')
 @Controller('admin')
@@ -40,6 +42,7 @@ export class AdminController {
     private readonly adminService: AdminService,
     private readonly reportsService: ReportsService,
     private readonly redis: RedisService,
+    private readonly feedConfiguration: FeedConfigurationService,
   ) {}
 
   // ─── Authentification Administrateur (Sans Clerk) ───────────
@@ -192,6 +195,30 @@ export class AdminController {
     return this.adminService.getActiveUsers();
   }
 
+  @Get('stats/reels')
+  @ApiBearerAuth('Clerk JWT')
+  @ApiOperation({ summary: 'Statistiques et plans éligibles Reels' })
+  getReelStats() {
+    return this.adminService.getReelStats();
+  }
+
+  @Get('feed/config')
+  @ApiBearerAuth('Clerk JWT')
+  @ApiOperation({ summary: 'Lire la configuration du feed et des Reels' })
+  getFeedConfiguration() {
+    return this.feedConfiguration.getConfiguration();
+  }
+
+  @Patch('feed/config')
+  @ApiBearerAuth('Clerk JWT')
+  @ApiOperation({ summary: 'Mettre à jour la configuration du feed et des Reels' })
+  updateFeedConfiguration(
+    @Body() body: unknown,
+    @CurrentUser() admin: AuthenticatedUser,
+  ) {
+    return this.feedConfiguration.updateConfiguration(body, admin.id);
+  }
+
   // ─── Modération des plans ──────────────────────────────────────
   @Get('plans')
   @ApiBearerAuth('Clerk JWT')
@@ -200,9 +227,16 @@ export class AdminController {
     @Query('page') page = '1',
     @Query('limit') limit = '20',
     @Query('status') status?: string,
+    @Query('format') format?: string,
   ) {
+    if (
+      format &&
+      !Object.values(ReelFormat).includes(format as ReelFormat)
+    ) {
+      throw new BadRequestException('format invalide.');
+    }
     return this.redis.runAdminDatabaseQueue(() =>
-      this.adminService.getPlans(+page, +limit, status),
+      this.adminService.getPlans(+page, +limit, status, format as ReelFormat | undefined),
     );
   }
 
@@ -221,10 +255,7 @@ export class AdminController {
   @ApiBearerAuth('Clerk JWT')
   @ApiOperation({ summary: 'Invalider et rafraîchir le cache du feed' })
   async refreshFeedCache() {
-    const keys = await this.redis.keys('feed:recommended:*');
-    if (keys.length > 0) {
-      await Promise.all(keys.map((k) => this.redis.del(k)));
-    }
-    return { success: true, message: `${keys.length} cache(s) invalidé(s)` };
+    const revision = await this.redis.bumpFeedRevision();
+    return { success: true, revision, message: 'Cache du feed invalidé' };
   }
 }

@@ -1,8 +1,9 @@
-import { Controller, Get } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { FeedService } from './feed.service';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Public } from '../auth/roles.decorator';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiQuery, ApiTags } from '@nestjs/swagger';
 
 @ApiTags('feed')
 @ApiBearerAuth('Clerk JWT')
@@ -12,8 +13,29 @@ export class FeedController {
 
   // Feed personnalisé — utilisateurs connectés
   @Get('recommended')
-  getRecommended(@CurrentUser() user: { clerkId: string }) {
-    return this.feedService.getRecommended(user.clerkId);
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'limit', required: false, example: 20 })
+  @ApiQuery({ name: 'sessionId', required: false })
+  @ApiQuery({ name: 'refresh', required: false, example: false })
+  async getRecommended(
+    @CurrentUser() user: { clerkId: string },
+    @Query('page') page: string | undefined,
+    @Query('limit') limit: string | undefined,
+    @Query('sessionId') sessionId: string | undefined,
+    @Query('refresh') refresh: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    if (refresh !== undefined && refresh !== 'true' && refresh !== 'false') {
+      throw new BadRequestException('refresh doit valoir true ou false.');
+    }
+    const result = await this.feedService.getRecommended(user.clerkId, {
+      page: page === undefined ? undefined : Number(page),
+      limit: limit === undefined ? undefined : Number(limit),
+      sessionId,
+      refresh: refresh === 'true',
+    });
+    response.setHeader('X-Feed-Session-Id', result.sessionId);
+    return result.plans;
   }
 
   // Top boosts de la semaine — public (visiteurs non connectés)
