@@ -80,6 +80,15 @@ describe('Auth Guards', () => {
       expect(req.user.id).toBe('user-id-123');
       expect(req.user.role).toBe(Role.ADMIN);
     });
+
+    it('does not verify local JWTs when no signing secret is configured', async () => {
+      jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
+      configService.get.mockReturnValue(undefined);
+      const ctx = createMockContext({ authorization: 'Bearer local-jwt-token' });
+
+      await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
+      expect(jwtService.verifyAsync).not.toHaveBeenCalled();
+    });
   });
 
   describe('RolesGuard', () => {

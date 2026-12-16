@@ -60,11 +60,11 @@ export class UsersController {
 
   // Profil public — doit être en DERNIER pour ne pas écraser les routes 'me/...'
   @Get(':id')
+  @Public()
   getPublicProfile(
     @Param('id') id: string,
-    @CurrentUser() user: { clerkId: string },
+    @CurrentUser() user?: { clerkId?: string },
   ) {
-    // On passe le clerkId du viewer (peut être null si non connecté, mais le guard le gère)
     return this.usersService.getPublicProfile(id, user?.clerkId);
   }
 }

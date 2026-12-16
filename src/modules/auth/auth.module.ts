@@ -15,9 +15,7 @@ import { WebhooksController } from './webhooks.controller';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        secret:
-          config.get<string>('JWT_SECRET') ||
-          'planoka-default-secret-key-change-in-production-2025',
+        secret: config.get<string>('JWT_SECRET'),
         signOptions: {
           expiresIn: (config.get<string>('JWT_EXPIRES_IN') || '24h') as any,
         },

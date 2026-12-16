@@ -51,8 +51,11 @@ export class PlansController {
 
   @Public()
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.plansService.findOne(id);
+  findOne(
+    @Param('id') id: string,
+    @CurrentUser() user?: { clerkId?: string },
+  ) {
+    return this.plansService.findOne(id, user?.clerkId);
   }
 
   @Patch(':id')

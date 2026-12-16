@@ -18,7 +18,9 @@ export class CommentsService {
       where: { id: planId },
       include: { user: true },
     });
-    if (!plan) throw new NotFoundException('Plan introuvable');
+    if (!plan || plan.status !== 'ACTIVE') {
+      throw new NotFoundException('Plan introuvable');
+    }
 
     const [comment] = await this.prisma.$transaction([
       this.prisma.comment.create({
@@ -73,6 +75,14 @@ export class CommentsService {
   }
 
   async findByPlan(planId: string) {
+    const plan = await this.prisma.plan.findUnique({
+      where: { id: planId },
+      select: { status: true },
+    });
+    if (!plan || plan.status !== 'ACTIVE') {
+      throw new NotFoundException('Plan introuvable');
+    }
+
     return this.prisma.comment.findMany({
       where: { planId },
       include: { user: { select: { nom: true, avatarUrl: true } } },

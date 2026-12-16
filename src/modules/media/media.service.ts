@@ -1,4 +1,9 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  InternalServerErrorException,
+} from '@nestjs/common';
 import { MediaProcessingStatus } from '@prisma/client';
 import { v2 as cloudinary } from 'cloudinary';
 import { Readable } from 'stream';
@@ -9,7 +14,7 @@ export class MediaService {
     // Le SDK Cloudinary détecte automatiquement la variable d'environnement CLOUDINARY_URL
   }
 
-  async uploadMedia(file: Express.Multer.File): Promise<{
+  async uploadMedia(file: Express.Multer.File, ownerId: string): Promise<{
     url: string;
     publicId: string;
     resourceType: string;
@@ -20,9 +25,13 @@ export class MediaService {
     streamUrl?: string;
     posterUrl?: string;
   }> {
+    if (!/^[\w-]{1,128}$/.test(ownerId)) {
+      throw new BadRequestException('Identifiant utilisateur invalide');
+    }
+
     return new Promise((resolve, reject) => {
       const upload = cloudinary.uploader.upload_stream(
-        { folder: 'planoka', resource_type: 'auto' },
+        { folder: `planoka/${ownerId}`, resource_type: 'auto' },
         (error, result) => {
           if (error) return reject(new InternalServerErrorException('Erreur Cloudinary'));
           if (!result) return reject(new InternalServerErrorException('Pas de résultat Cloudinary'));
@@ -64,15 +73,20 @@ export class MediaService {
     });
   }
 
-  async deleteMedia(publicIds: string[]) {
-    const results: Array<{ publicId: string; result?: any; error?: string }> = [];
+  async deleteMedia(publicIds: string[], ownerId: string) {
+    if (!/^[\w-]{1,128}$/.test(ownerId)) {
+      throw new BadRequestException('Identifiant utilisateur invalide');
+    }
+
+    const ownerPrefix = `planoka/${ownerId}/`;
+    if (publicIds.some((publicId) => !publicId.startsWith(ownerPrefix) || publicId.includes('..'))) {
+      throw new ForbiddenException('Vous ne pouvez supprimer que vos propres médias');
+    }
+
+    const results: Array<{ publicId: string; result: string }> = [];
     for (const publicId of publicIds) {
-      try {
-        const result = await cloudinary.uploader.destroy(publicId, { resource_type: 'auto' });
-        results.push({ publicId, result });
-      } catch (error) {
-        results.push({ publicId, error: (error as Error).message });
-      }
+      const { result } = await cloudinary.uploader.destroy(publicId, { resource_type: 'auto' });
+      results.push({ publicId, result });
     }
     return { deleted: results };
   }

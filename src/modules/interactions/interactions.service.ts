@@ -17,7 +17,9 @@ export class InteractionsService {
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
     const plan = await this.prisma.plan.findUnique({ where: { id: planId } });
-    if (!plan) throw new NotFoundException('Plan introuvable');
+    if (!plan || plan.status !== 'ACTIVE') {
+      throw new NotFoundException('Plan introuvable');
+    }
 
     const existing = await this.prisma.favorite.findUnique({
       where: { userId_planId: { userId: user.id, planId: planId } },
@@ -48,7 +50,9 @@ export class InteractionsService {
       where: { id: planId },
       include: { user: true },
     });
-    if (!plan) throw new NotFoundException('Plan introuvable');
+    if (!plan || plan.status !== 'ACTIVE') {
+      throw new NotFoundException('Plan introuvable');
+    }
 
     const existing = await this.prisma.boost.findUnique({
       where: { planId_userId: { planId: planId, userId: user.id } },
@@ -94,7 +98,9 @@ export class InteractionsService {
    */
   async recordShare(planId: string) {
     const plan = await this.prisma.plan.findUnique({ where: { id: planId } });
-    if (!plan) throw new NotFoundException('Plan introuvable');
+    if (!plan || plan.status !== 'ACTIVE') {
+      throw new NotFoundException('Plan introuvable');
+    }
 
     const updatedPlan = await this.prisma.plan.update({
       where: { id: planId },

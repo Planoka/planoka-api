@@ -15,6 +15,14 @@ export class EventsService {
     const user = await this.prisma.findUserByIdOrClerkId(clerkId);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
+    const plan = await this.prisma.plan.findUnique({
+      where: { id: dto.planId },
+      select: { status: true },
+    });
+    if (!plan || plan.status !== 'ACTIVE') {
+      throw new NotFoundException('Plan introuvable');
+    }
+
     if (dto.watchMs !== undefined && dto.durationMs !== undefined && dto.watchMs > dto.durationMs) {
       throw new BadRequestException('watchMs ne peut pas dépasser durationMs.');
     }

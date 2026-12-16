@@ -1,32 +1,35 @@
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
-  IsEnum,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
   IsUUID,
   Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
-import { LocationSource } from '@prisma/client';
 import { PlanMediaDto } from './plan-media.dto';
 
 export class CreatePlanDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(120)
   titre!: string;
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(5000)
   description!: string;
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(80)
   ville!: string;
 
   @IsOptional()
@@ -42,10 +45,6 @@ export class CreatePlanDto {
   longitude?: number;
 
   @IsOptional()
-  @IsEnum(LocationSource)
-  locationSource?: LocationSource;
-
-  @IsOptional()
   @IsArray()
   @ArrayMaxSize(10)
   @ValidateNested({ each: true })
@@ -57,6 +56,8 @@ export class CreatePlanDto {
   showInReels?: boolean;
 
   @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(10)
   @IsUUID(undefined, { each: true })
   @IsNotEmpty()
   categoryIds!: string[];

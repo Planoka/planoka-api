@@ -42,7 +42,7 @@ export class PlansService {
     }));
   }
 
-  private cityCoordinates(ville: string) {
+  private cityCoordinates(ville: string): { lat: number; lng: number } | null {
     const cities: Record<string, { lat: number; lng: number }> = {
       yaounde: { lat: 3.848, lng: 11.5021 }, douala: { lat: 4.0511, lng: 9.7679 },
       buea: { lat: 4.156, lng: 9.2413 }, kribi: { lat: 2.9355, lng: 9.9079 },
@@ -50,17 +50,7 @@ export class PlansService {
       garoua: { lat: 9.3014, lng: 13.3977 }, bertoua: { lat: 4.5773, lng: 13.6846 },
     };
     const key = ville.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const base = cities[key] || { lat: 3.848, lng: 11.5021 };
-    return base;
-  }
-
-  private cityFallback(ville: string, seed: string) {
-    const base = this.cityCoordinates(ville);
-    let hash = 0;
-    for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) | 0;
-    const latOffset = (((hash % 1000) / 1000) - 0.5) * 0.06;
-    const lngOffset = ((((hash >> 8) % 1000) / 1000) - 0.5) * 0.06;
-    return { latitude: base.lat + latOffset, longitude: base.lng + lngOffset };
+    return cities[key] ?? null;
   }
 
   async findAll(query: {
@@ -73,11 +63,23 @@ export class PlansService {
     boostedBy?: string;
     search?: string;
   }) {
-    const page = Number(query.page) || 1;
-    const limit = Number(query.limit) || 20;
+    const page = query.page === undefined ? 1 : Number(query.page);
+    const limit = query.limit === undefined ? 20 : Number(query.limit);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 10_000) {
+      throw new BadRequestException('page doit être compris entre 1 et 10000.');
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+      throw new BadRequestException('limit doit être compris entre 1 et 100.');
+    }
+    if (query.search && query.search.length > 100) {
+      throw new BadRequestException('La recherche ne peut pas dépasser 100 caractères.');
+    }
+    if (query.ville && query.ville.length > 80) {
+      throw new BadRequestException('La ville ne peut pas dépasser 80 caractères.');
+    }
     const skip = (page - 1) * limit;
 
-    const where: any = {};
+    const where: Prisma.PlanWhereInput = { status: 'ACTIVE' };
 
     if (query.categoryId) {
       where.categories = { some: { OR: [{ id: query.categoryId }, { slug: query.categoryId }] } };
@@ -141,6 +143,14 @@ export class PlansService {
   async create(clerkId: string, dto: CreatePlanDto) {
     const user = await this.prisma.findUserByIdOrClerkId(clerkId);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
+    const hasLatitude = typeof dto.latitude === 'number';
+    const hasLongitude = typeof dto.longitude === 'number';
+    const locationWasProvided = dto.latitude !== undefined || dto.longitude !== undefined;
+    const coordinatesWereCleared = dto.latitude === null && dto.longitude === null;
+    if (locationWasProvided && !(hasLatitude && hasLongitude) && !coordinatesWereCleared) {
+      throw new BadRequestException('latitude et longitude doivent être fournies ensemble.');
+    }
+
     const media = this.normalizeMedia(dto.media);
     const config = await this.configuration.getConfiguration();
     const eligibility = computeReelFormat(media, new Date(), {
@@ -148,20 +158,17 @@ export class PlansService {
       photoSlideDurationMs: config.settings.photoSlideDurationMs,
     });
 
-    const fallback = dto.latitude === undefined || dto.longitude === undefined
-      ? this.cityFallback(dto.ville, `${dto.titre}:${dto.ville}`)
-      : null;
+    const hasGpsCoordinates = hasLatitude && hasLongitude;
+    const cityLocation = hasGpsCoordinates ? null : this.cityCoordinates(dto.ville);
 
     const plan = await this.prisma.plan.create({
       data: {
         titre: dto.titre,
         description: dto.description,
         ville: dto.ville,
-        latitude: dto.latitude ?? fallback?.latitude,
-        longitude: dto.longitude ?? fallback?.longitude,
-        locationSource: dto.latitude !== undefined && dto.longitude !== undefined
-          ? LocationSource.GPS
-          : LocationSource.CITY,
+        latitude: dto.latitude ?? cityLocation?.lat ?? null,
+        longitude: dto.longitude ?? cityLocation?.lng ?? null,
+        locationSource: hasGpsCoordinates ? LocationSource.GPS : LocationSource.CITY,
         showInReels: dto.showInReels ?? true,
         ...eligibility,
         userId: user.id,
@@ -180,7 +187,7 @@ export class PlansService {
     return plan;
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, clerkId?: string) {
     const plan = await this.prisma.plan.findUnique({
       where: { id },
       include: {
@@ -192,6 +199,14 @@ export class PlansService {
     });
 
     if (!plan) throw new NotFoundException('Plan introuvable');
+    if (plan.status !== 'ACTIVE') {
+      const viewer = clerkId
+        ? await this.prisma.findUserByIdOrClerkId(clerkId)
+        : null;
+      if (!viewer || (plan.userId !== viewer.id && viewer.role !== 'ADMIN')) {
+        throw new NotFoundException('Plan introuvable');
+      }
+    }
     return plan;
   }
 
@@ -209,6 +224,25 @@ export class PlansService {
       throw new ForbiddenException('Vous n\'êtes pas l\'auteur de ce plan');
     }
 
+    const locationWasProvided = dto.latitude !== undefined || dto.longitude !== undefined;
+    const hasLatitude = typeof dto.latitude === 'number';
+    const hasLongitude = typeof dto.longitude === 'number';
+    const coordinatesWereCleared = dto.latitude === null && dto.longitude === null;
+    if (
+      locationWasProvided &&
+      !(hasLatitude && hasLongitude) &&
+      !coordinatesWereCleared
+    ) {
+      throw new BadRequestException('latitude et longitude doivent être fournies ensemble.');
+    }
+
+    const cityChangedWithoutGps =
+      dto.ville !== undefined && !locationWasProvided && plan.locationSource === LocationSource.CITY;
+    const useCityLocation = coordinatesWereCleared || cityChangedWithoutGps;
+    const cityLocation = useCityLocation
+      ? this.cityCoordinates(dto.ville ?? plan.ville)
+      : null;
+
     const media = dto.media === undefined ? undefined : this.normalizeMedia(dto.media);
     const config = media === undefined ? null : await this.configuration.getConfiguration();
     const eligibility =
@@ -223,11 +257,19 @@ export class PlansService {
       ...(dto.titre !== undefined ? { titre: dto.titre } : {}),
       ...(dto.description !== undefined ? { description: dto.description } : {}),
       ...(dto.ville !== undefined ? { ville: dto.ville } : {}),
-      ...(dto.latitude !== undefined ? { latitude: dto.latitude } : {}),
-      ...(dto.longitude !== undefined ? { longitude: dto.longitude } : {}),
-      ...(dto.latitude !== undefined && dto.longitude !== undefined
-        ? { locationSource: LocationSource.GPS }
-        : {}),
+      ...(hasLatitude && hasLongitude
+        ? {
+            latitude: dto.latitude,
+            longitude: dto.longitude,
+            locationSource: LocationSource.GPS,
+          }
+        : useCityLocation
+          ? {
+              latitude: cityLocation?.lat ?? null,
+              longitude: cityLocation?.lng ?? null,
+              locationSource: LocationSource.CITY,
+            }
+          : {}),
       ...(dto.showInReels !== undefined ? { showInReels: dto.showInReels } : {}),
       ...(eligibility ?? {}),
       ...(media === undefined
@@ -271,7 +313,7 @@ export class PlansService {
   async mapSearch(query: { q?: string; ville?: string; categoryId?: string; page?: number; limit?: number }) {
     const result = await this.findAll({
       page: query.page,
-      limit: query.limit || 100,
+      limit: query.limit ?? 100,
       ville: query.ville,
       categoryId: query.categoryId,
       search: query.q,

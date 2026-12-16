@@ -1,7 +1,6 @@
 import { Controller, Post, Param } from '@nestjs/common';
 import { InteractionsService } from './interactions.service';
 import { CurrentUser } from '../auth/current-user.decorator';
-import { Public } from '../auth/roles.decorator';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
 @ApiTags('interactions')
@@ -20,7 +19,6 @@ export class InteractionsController {
     return this.interactionsService.toggleBoost(id, user.clerkId);
   }
 
-  @Public() // Le partage est une action qui peut être publique
   @Post('share')
   recordShare(@Param('id') id: string) {
     return this.interactionsService.recordShare(id);

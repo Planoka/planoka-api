@@ -1,0 +1,71 @@
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../redis/redis.service';
+import { FeedConfigurationService } from '../feed/feed-config.service';
+import { PlansService } from './plans.service';
+
+describe('PlansService', () => {
+  const prisma = {
+    plan: {
+      count: jest.fn(),
+      findMany: jest.fn(),
+      findUnique: jest.fn(),
+    },
+    findUserByIdOrClerkId: jest.fn(),
+  };
+  const redis = { bumpFeedRevision: jest.fn() };
+  const configuration = { getConfiguration: jest.fn() };
+  const service = new PlansService(
+    prisma as unknown as PrismaService,
+    redis as unknown as RedisService,
+    configuration as unknown as FeedConfigurationService,
+  );
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('only lists active plans and applies bounded pagination', async () => {
+    prisma.plan.findMany.mockResolvedValue([]);
+    prisma.plan.count.mockResolvedValue(0);
+
+    await service.findAll({ page: 2, limit: 25 });
+
+    expect(prisma.plan.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { status: 'ACTIVE' },
+        skip: 25,
+        take: 25,
+      }),
+    );
+    expect(prisma.plan.count).toHaveBeenCalledWith({ where: { status: 'ACTIVE' } });
+  });
+
+  it('rejects invalid pagination instead of passing it to Prisma', async () => {
+    await expect(service.findAll({ page: -1 })).rejects.toThrow(BadRequestException);
+    await expect(service.findAll({ limit: 101 })).rejects.toThrow(BadRequestException);
+    expect(prisma.plan.findMany).not.toHaveBeenCalled();
+  });
+
+  it('hides non-active plans from visitors', async () => {
+    prisma.plan.findUnique.mockResolvedValue({
+      id: 'pending-plan',
+      status: 'PENDING',
+      userId: 'owner-id',
+    });
+
+    await expect(service.findOne('pending-plan')).rejects.toThrow(NotFoundException);
+  });
+
+  it('allows the owner to view their own non-active plan', async () => {
+    const plan = {
+      id: 'pending-plan',
+      status: 'PENDING',
+      userId: 'owner-id',
+    };
+    prisma.plan.findUnique.mockResolvedValue(plan);
+    prisma.findUserByIdOrClerkId.mockResolvedValue({ id: 'owner-id', role: 'USER' });
+
+    await expect(service.findOne('pending-plan', 'owner-clerk-id')).resolves.toBe(plan);
+  });
+});

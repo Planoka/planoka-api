@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException, Logger } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -8,8 +8,6 @@ import { verifyToken } from '@clerk/backend';
 
 @Injectable()
 export class ClerkGuard implements CanActivate {
-  private readonly logger = new Logger(ClerkGuard.name);
-
   constructor(
     private reflector: Reflector,
     private jwtService: JwtService,
@@ -18,33 +16,33 @@ export class ClerkGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    // 1. Vérifier si la route a le décorateur @Public()
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
 
-    // Si la route est publique, on laisse passer tout le monde
-    if (isPublic) {
-      return true;
-    }
-
-    // 2. Extraire le token Bearer de la requête HTTP
     const request = context.switchToHttp().getRequest();
     const authHeader = request.headers.authorization;
 
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      if (isPublic) return true;
       throw new UnauthorizedException('Non autorisé : Token manquant');
     }
 
-    const token = authHeader.split(' ')[1];
+    const token = authHeader.slice('Bearer '.length).trim();
+    if (!token) {
+      if (isPublic) return true;
+      throw new UnauthorizedException('Non autorisé : Token manquant');
+    }
 
-    // 3. Tenter de valider le token comme JWT local (Admin ou utilisateur direct)
-    try {
-      const jwtSecret =
-        this.configService.get<string>('JWT_SECRET') ||
-        'planoka-default-secret-key-change-in-production-2025';
-      const payload = await this.jwtService.verifyAsync(token, { secret: jwtSecret });
+    const jwtSecret = this.configService.get<string>('JWT_SECRET');
+    if (jwtSecret) {
+      let payload: { sub?: string; id?: string } | null = null;
+      try {
+        payload = await this.jwtService.verifyAsync(token, { secret: jwtSecret });
+      } catch {
+        payload = null;
+      }
 
       if (payload && (payload.sub || payload.id)) {
         const userId = payload.sub || payload.id;
@@ -61,6 +59,7 @@ export class ClerkGuard implements CanActivate {
         });
 
         if (!dbUser) {
+          if (isPublic) return true;
           throw new UnauthorizedException('Utilisateur introuvable ou session révoquée');
         }
 
@@ -74,26 +73,23 @@ export class ClerkGuard implements CanActivate {
         };
         return true;
       }
-    } catch {
-      // Ce n'était pas un JWT local valide, continuer vers la vérification Clerk
     }
 
-    // 4. Vérifier la validité du token avec Clerk
-    try {
-      const clerkSecretKey = this.configService.get<string>('CLERK_SECRET_KEY');
-      if (clerkSecretKey) {
+    const clerkSecretKey = this.configService.get<string>('CLERK_SECRET_KEY');
+    if (clerkSecretKey) {
+      try {
         const payload = await verifyToken(token, {
           secretKey: clerkSecretKey,
         });
 
-        // On attache l'ID Clerk de l'utilisateur à la requête pour le récupérer plus tard
         request.user = { clerkId: payload.sub };
         return true;
+      } catch {
+        if (isPublic) return true;
       }
-    } catch {
-      // Échec Clerk
     }
 
+    if (isPublic) return true;
     throw new UnauthorizedException('Non autorisé : Token invalide ou expiré');
   }
 }

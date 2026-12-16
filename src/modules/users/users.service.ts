@@ -3,6 +3,20 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { RedisService } from '../../redis/redis.service';
 
+const userProfileFields = {
+  id: true,
+  clerkId: true,
+  nom: true,
+  email: true,
+  avatarUrl: true,
+  role: true,
+  langue: true,
+  theme: true,
+  ville: true,
+  createdAt: true,
+  updatedAt: true,
+};
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -13,7 +27,8 @@ export class UsersService {
   async getMyProfile(clerkId: string) {
     const user = await this.prisma.user.findFirst({
       where: { OR: [{ clerkId }, { id: clerkId }] },
-      include: {
+      select: {
+        ...userProfileFields,
         interests: { include: { categorie: true } },
         _count: {
           select: {
@@ -37,6 +52,7 @@ export class UsersService {
     const updated = await this.prisma.user.update({
       where: { id: user.id },
       data: dto,
+      select: userProfileFields,
     });
     if (dto.ville !== undefined) await this.redis.bumpFeedRevision();
     return updated;
@@ -53,7 +69,7 @@ export class UsersService {
         createdAt: true,
         _count: {
           select: {
-            plans: true,
+            plans: { where: { status: 'ACTIVE' } },
             followers: true,
             following: true,
           },
@@ -94,7 +110,7 @@ export class UsersService {
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
     return this.prisma.favorite.findMany({
-      where: { userId: user.id },
+      where: { userId: user.id, plan: { status: 'ACTIVE' } },
       include: {
         plan: {
           include: {
