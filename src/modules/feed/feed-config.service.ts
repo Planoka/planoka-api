@@ -7,7 +7,7 @@ import { RedisService } from '../../redis/redis.service';
 const settingsSchema = z
   .object({
     enabled: z.boolean().default(false),
-    reelsEnabled: z.boolean().default(false),
+    reelsEnabled: z.boolean().default(true),
     minPhotos: z.number().int().min(2).max(10).default(2),
     photoSlideDurationMs: z.number().int().min(1000).max(10000).default(3000),
     candidateTtlSeconds: z.number().int().min(120).max(300).default(180),

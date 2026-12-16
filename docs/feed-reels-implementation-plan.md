@@ -181,8 +181,9 @@ Toutes les routes conservent le préfixe `/api`, les réponses succès sont enve
 `GET /api/reels/feed?limit=8&sessionId=<id>`
 
 - Authentification : utilisateur connecté, nécessaire au `viewerState` et aux préférences.
-- Réutilise la session partagée du fil; renvoie `X-Feed-Session-Id` si le serveur en crée une.
+- Le client utilise une session Reels distincte de celle du fil (`planoka_reels_session_id`) afin que l’historique de plans vus du feed n’épuise pas Reels.
 - Chaque item contient `planId`, `reelFormat`, `media[]` (`url`, `type`, `width`, `height`, `posterUrl`, `streamUrl`, `durationMs`), titre, ville, catégories, auteur, compteurs, `viewerState { boosted, favorited }`, `source`.
+- La réponse HTTP est enveloppée par l’intercepteur dans `{ success, data, timestamp }`; `data.items[].media[].url` est l’URL originale, tandis que `streamUrl` peut être HLS. Le client web choisit une rendition MP4 pour `<video>` natif et fournit un poster.
 - N’inclure que plans `ACTIVE`, `showInReels=true`, format différent de `NONE` et contenu média `READY`.
 - Erreurs : 400 limite/session invalide; 401 non authentifié; aucun candidat => tableau vide.
 
