@@ -56,12 +56,28 @@ export class PlansService {
   private async attachViewerState<T extends { id: string }>(
     plans: T[],
     viewerClerkId?: string,
-  ): Promise<Array<T & { isBoosted?: boolean; isFavorited?: boolean }>> {
-    if (!viewerClerkId || plans.length === 0) return plans;
-    const viewer = await this.prisma.findUserByIdOrClerkId(viewerClerkId);
-    if (!viewer) return plans;
-
+  ): Promise<Array<T & { isBoosted?: boolean; isFavorited?: boolean; viewsCount: number }>> {
+    if (plans.length === 0) return [];
     const planIds = plans.map((plan) => plan.id);
+
+    const viewRows = await this.prisma.userEvent.groupBy({
+      by: ['planId'],
+      where: { planId: { in: planIds }, eventType: 'VIEW' },
+      _count: { id: true },
+    });
+    const viewsByPlan = new Map(viewRows.map((row) => [row.planId, row._count.id]));
+
+    const viewer = viewerClerkId
+      ? await this.prisma.findUserByIdOrClerkId(viewerClerkId)
+      : null;
+
+    if (!viewer) {
+      return plans.map((plan) => ({
+        ...plan,
+        viewsCount: viewsByPlan.get(plan.id) ?? 0,
+      }));
+    }
+
     const [boosts, favorites] = await Promise.all([
       this.prisma.boost.findMany({
         where: { userId: viewer.id, planId: { in: planIds } },
@@ -78,6 +94,7 @@ export class PlansService {
 
     return plans.map((plan) => ({
       ...plan,
+      viewsCount: viewsByPlan.get(plan.id) ?? 0,
       isBoosted: boostedSet.has(plan.id),
       isFavorited: favoritedSet.has(plan.id),
     }));

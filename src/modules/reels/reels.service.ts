@@ -120,7 +120,7 @@ export class ReelsService {
         select: { planId: true },
       });
       for (const event of persistedSeen) seen.add(event.planId);
-      const candidates = await this.prisma.plan.findMany({
+      let candidates = await this.prisma.plan.findMany({
         where: {
           status: 'ACTIVE',
           showInReels: true,
@@ -134,6 +134,35 @@ export class ReelsService {
         include: reelPlanInclude,
       });
 
+      // Fallback 1: include author's own ACTIVE reels if no other creators have reels
+      if (candidates.length === 0) {
+        candidates = await this.prisma.plan.findMany({
+          where: {
+            status: 'ACTIVE',
+            showInReels: true,
+            reelFormat: { not: ReelFormat.NONE },
+            media: { some: { processingStatus: MediaProcessingStatus.READY } },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 200,
+          include: reelPlanInclude,
+        });
+      }
+
+      // Fallback 2: include any ACTIVE plans with media if no plans have reelFormat set yet
+      if (candidates.length === 0) {
+        candidates = await this.prisma.plan.findMany({
+          where: {
+            status: 'ACTIVE',
+            showInReels: true,
+            media: { some: {} },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 200,
+          include: reelPlanInclude,
+        });
+      }
+
       await this.initializeLaunches(
         candidates,
         settings.reels.launchTargetSize,
@@ -144,11 +173,13 @@ export class ReelsService {
       const launchByPlan = new Map(
         launches.map((launch) => [launch.planId, launch]),
       );
-      const eligible = candidates.filter((plan) => {
+      const isSmallCatalog = candidates.length <= 20;
+      let eligible = candidates.filter((plan) => {
         if (seen.has(plan.id)) return false;
         const launch = launchByPlan.get(plan.id);
         if (launch?.status === ReelLaunchStatus.STOPPED) return false;
         if (
+          !isSmallCatalog &&
           launch?.status === ReelLaunchStatus.SAMPLE &&
           !launch.targetUserIds.includes(user.id)
         ) {
@@ -156,6 +187,13 @@ export class ReelsService {
         }
         return true;
       });
+
+      // Fallback 3: if all candidates were already seen in this session, recycle non-stopped ones
+      if (eligible.length === 0 && candidates.length > 0) {
+        eligible = candidates.filter(
+          (plan) => launchByPlan.get(plan.id)?.status !== ReelLaunchStatus.STOPPED,
+        );
+      }
       const ranked = this.rankCandidates(
         eligible,
         user,

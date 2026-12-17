@@ -312,12 +312,28 @@ export class FeedService {
   private async attachViewerState<T extends { id: string }>(
     plans: T[],
     viewerIdOrClerkId?: string,
-  ): Promise<Array<T & { isBoosted?: boolean; isFavorited?: boolean }>> {
-    if (!viewerIdOrClerkId || plans.length === 0) return plans;
-    const viewer = await this.prisma.findUserByIdOrClerkId(viewerIdOrClerkId);
-    if (!viewer) return plans;
-
+  ): Promise<Array<T & { isBoosted?: boolean; isFavorited?: boolean; viewsCount: number }>> {
+    if (plans.length === 0) return [];
     const planIds = plans.map((plan) => plan.id);
+
+    const viewRows = await this.prisma.userEvent.groupBy({
+      by: ['planId'],
+      where: { planId: { in: planIds }, eventType: EventType.VIEW },
+      _count: { id: true },
+    });
+    const viewsByPlan = new Map(viewRows.map((row) => [row.planId, row._count.id]));
+
+    const viewer = viewerIdOrClerkId
+      ? await this.prisma.findUserByIdOrClerkId(viewerIdOrClerkId)
+      : null;
+
+    if (!viewer) {
+      return plans.map((plan) => ({
+        ...plan,
+        viewsCount: viewsByPlan.get(plan.id) ?? 0,
+      }));
+    }
+
     const [boosts, favorites] = await Promise.all([
       this.prisma.boost.findMany({
         where: { userId: viewer.id, planId: { in: planIds } },
@@ -334,6 +350,7 @@ export class FeedService {
 
     return plans.map((plan) => ({
       ...plan,
+      viewsCount: viewsByPlan.get(plan.id) ?? 0,
       isBoosted: boostedSet.has(plan.id),
       isFavorited: favoritedSet.has(plan.id),
     }));
