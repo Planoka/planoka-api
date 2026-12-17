@@ -9,13 +9,15 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../redis/redis.service';
 import { AuthRateLimiterService } from './auth-rate-limiter.service';
 import { AdminLoginDto } from './dto/admin-login.dto';
 import { CreateAdminUserDto } from './dto/create-admin-user.dto';
 import { AssignRoleDto } from './dto/assign-role.dto';
 import { ModeratePlanDto } from './dto/moderate-plan.dto';
 import { UpdateAdminUserDto } from './dto/update-admin-user.dto';
-import { PlanStatus, ReelFormat, Role, Prisma } from '@prisma/client';
+import { PlanStatus, ReelFormat, ReportStatus, Role, Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import * as bcrypt from 'bcryptjs';
 
 @Injectable()
@@ -26,6 +28,7 @@ export class AdminService {
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly rateLimiter: AuthRateLimiterService,
+    private readonly redis: RedisService,
   ) {}
 
   // ─── Authentification Administrateur ─────────────────────────
@@ -395,44 +398,112 @@ export class AdminService {
 
   // ─── KPIs globaux ──────────────────────────────────────────────
   async getStats() {
-    const [usersCount, plansCount, reportsCount, boostsCount, commentsCount] =
-      await Promise.all([
-        this.prisma.user.count(),
-        this.prisma.plan.count(),
-        this.prisma.report.count(),
-        this.prisma.boost.count(),
-        this.prisma.comment.count(),
-      ]);
+    const sevenDaysAgo = new Date(Date.now() - 7 * 86400 * 1000);
+    const [
+      usersCount,
+      plansCount,
+      activePlansCount,
+      reportsCount,
+      pendingReportsCount,
+      boostsCount,
+      commentsCount,
+      watchAgg,
+      recentEvents,
+    ] = await Promise.all([
+      this.prisma.user.count(),
+      this.prisma.plan.count(),
+      this.prisma.plan.count({ where: { status: PlanStatus.ACTIVE } }),
+      this.prisma.report.count(),
+      this.prisma.report.count({ where: { statut: ReportStatus.PENDING } }),
+      this.prisma.boost.count(),
+      this.prisma.comment.count(),
+      this.prisma.userEvent.aggregate({
+        where: { watchMs: { not: null } },
+        _avg: { watchMs: true },
+      }),
+      this.prisma.userEvent.findMany({
+        where: { createdAt: { gte: sevenDaysAgo } },
+        select: { userId: true, createdAt: true },
+      }),
+    ]);
+
+    const daysByUser = new Map<string, Set<string>>();
+    for (const ev of recentEvents) {
+      const day = ev.createdAt.toISOString().slice(0, 10);
+      let set = daysByUser.get(ev.userId);
+      if (!set) {
+        set = new Set<string>();
+        daysByUser.set(ev.userId, set);
+      }
+      set.add(day);
+    }
+
+    // Merge Redis daily active users across the last 7 days for accurate retention
+    for (let offset = 6; offset >= 0; offset--) {
+      const day = new Date(Date.now() - offset * 86400 * 1000).toISOString().slice(0, 10);
+      const redisUsers = await this.redis.getDailyActiveUserIds(day);
+      for (const userId of redisUsers) {
+        let set = daysByUser.get(userId);
+        if (!set) {
+          set = new Set<string>();
+          daysByUser.set(userId, set);
+        }
+        set.add(day);
+      }
+    }
+
+    const activeUsersCount = daysByUser.size;
+    const returningUsersCount = Array.from(daysByUser.values()).filter((days) => days.size >= 2).length;
+    const retentionRate =
+      activeUsersCount > 0 ? Math.round((returningUsersCount / activeUsersCount) * 100) : 0;
 
     return {
       users: usersCount,
       plans: plansCount,
+      activePlans: activePlansCount,
       reports: reportsCount,
+      pendingReports: pendingReportsCount,
       boosts: boostsCount,
       comments: commentsCount,
+      avgWatchMs: Math.round(watchAgg._avg.watchMs ?? 0),
+      retentionRate,
     };
   }
 
   // ─── Connexions par jour (7 derniers jours) ────────────────────
   async getDailyStats() {
-    const since = new Date();
-    since.setDate(since.getDate() - 7);
-
-    const events = await this.prisma.userEvent.findMany({
-      where: { createdAt: { gte: since } },
-      select: { createdAt: true, userId: true },
-    });
-
-    const byDay: Record<string, Set<string>> = {};
-    for (const e of events) {
-      const day = e.createdAt.toISOString().split('T')[0];
-      if (!byDay[day]) byDay[day] = new Set();
-      byDay[day].add(e.userId);
+    const days: string[] = [];
+    for (let offset = 6; offset >= 0; offset--) {
+      days.push(new Date(Date.now() - offset * 86400 * 1000).toISOString().slice(0, 10));
     }
 
-    return Object.entries(byDay)
-      .map(([date, users]) => ({ date, activeUsers: users.size }))
-      .sort((a, b) => a.date.localeCompare(b.date));
+    const since = new Date(`${days[0]}T00:00:00.000Z`);
+    const [events, redisSets] = await Promise.all([
+      this.prisma.userEvent.findMany({
+        where: { createdAt: { gte: since } },
+        select: { createdAt: true, userId: true },
+      }),
+      Promise.all(days.map((day) => this.redis.getDailyActiveUserIds(day))),
+    ]);
+
+    const byDay: Record<string, Set<string>> = {};
+    for (const day of days) {
+      byDay[day] = new Set();
+    }
+    for (const e of events) {
+      const day = e.createdAt.toISOString().split('T')[0];
+      if (byDay[day]) byDay[day].add(e.userId);
+    }
+    days.forEach((day, idx) => {
+      for (const userId of redisSets[idx] ?? []) {
+        byDay[day].add(userId);
+      }
+    });
+
+    return days.map((date) => ({
+      date,
+      activeUsers: byDay[date].size,
+    }));
   }
 
   // ─── Répartition géographique des utilisateurs ────────────────
@@ -453,12 +524,33 @@ export class AdminService {
   // ─── Utilisateurs actifs dans les 10 dernières minutes ─────────
   async getActiveUsers() {
     const since = new Date(Date.now() - 10 * 60 * 1000);
-    const active = await this.prisma.userEvent.findMany({
-      where: { createdAt: { gte: since } },
-      distinct: ['userId'],
-      select: { user: { select: { id: true, nom: true, avatarUrl: true } } },
-    });
-    return { count: active.length, users: active.map((e) => e.user) };
+    const [eventActive, redisIds] = await Promise.all([
+      this.prisma.userEvent.findMany({
+        where: { createdAt: { gte: since } },
+        distinct: ['userId'],
+        select: { user: { select: { id: true, nom: true, avatarUrl: true } } },
+      }),
+      this.redis.getActiveUserIds(10 * 60 * 1000),
+    ]);
+
+    const byId = new Map<string, { id: string; nom: string; avatarUrl: string | null }>();
+    for (const entry of eventActive) {
+      byId.set(entry.user.id, entry.user);
+    }
+
+    const missingIds = redisIds.filter((id) => !byId.has(id));
+    if (missingIds.length > 0) {
+      const extraUsers = await this.prisma.user.findMany({
+        where: { id: { in: missingIds } },
+        select: { id: true, nom: true, avatarUrl: true },
+      });
+      for (const user of extraUsers) {
+        byId.set(user.id, user);
+      }
+    }
+
+    const users = Array.from(byId.values());
+    return { count: users.length, users };
   }
 
   // ─── Liste des plans pour modération ──────────────────────────
@@ -485,12 +577,82 @@ export class AdminService {
   }
 
   // ─── Modérer un plan (changer status / featured) ──────────────
-  async updatePlan(id: string, data: ModeratePlanDto) {
+  async updatePlan(id: string, data: ModeratePlanDto, admin?: { id?: string; email?: string }) {
     const updateData: Prisma.PlanUpdateInput = {
       ...(data.status !== undefined ? { status: data.status } : {}),
       ...(data.isFeatured !== undefined ? { isFeatured: data.isFeatured } : {}),
     };
-    return this.prisma.plan.update({ where: { id }, data: updateData });
+    const updated = await this.prisma.plan.update({ where: { id }, data: updateData });
+    await this.recordAuditLog({
+      action: data.status ? `PLAN_${data.status}` : 'PLAN_FEATURED',
+      targetType: 'PLAN',
+      targetId: id,
+      details: updated.titre,
+      adminId: admin?.id,
+      adminEmail: admin?.email,
+    });
+    return updated;
+  }
+
+  async updateReport(
+    id: string,
+    body: { status: ReportStatus; rejectPlan?: boolean },
+    admin?: { id?: string; email?: string },
+  ) {
+    if (!Object.values(ReportStatus).includes(body.status)) {
+      throw new BadRequestException('Statut de signalement invalide.');
+    }
+
+    const report = await this.prisma.report.findUnique({ where: { id } });
+    if (!report) {
+      throw new NotFoundException('Signalement introuvable');
+    }
+
+    const updated = await this.prisma.report.update({
+      where: { id },
+      data: { statut: body.status },
+      include: {
+        plan: { select: { id: true, titre: true, status: true } },
+        user: { select: { id: true, nom: true, email: true } },
+      },
+    });
+
+    if (body.rejectPlan && report.planId) {
+      await this.prisma.plan.update({
+        where: { id: report.planId },
+        data: { status: PlanStatus.REJECTED },
+      });
+    }
+
+    await this.recordAuditLog({
+      action: body.rejectPlan ? 'REPORT_RESOLVED_AND_PLAN_REJECTED' : `REPORT_${body.status}`,
+      targetType: 'REPORT',
+      targetId: id,
+      details: updated.plan?.titre ?? report.raison,
+      adminId: admin?.id,
+      adminEmail: admin?.email,
+    });
+
+    return updated;
+  }
+
+  async recordAuditLog(entry: {
+    action: string;
+    targetType: string;
+    targetId?: string;
+    details?: string;
+    adminId?: string;
+    adminEmail?: string;
+  }) {
+    await this.redis.pushAdminAuditLog({
+      id: randomUUID(),
+      ...entry,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  async getLogs(limit = 50) {
+    return this.redis.getAdminAuditLogs(Math.min(Math.max(limit, 1), 200));
   }
 
   async getReelStats() {

@@ -110,7 +110,15 @@ export class PlansService {
     }
     const skip = (page - 1) * limit;
 
-    const where: Prisma.PlanWhereInput = { status: 'ACTIVE' };
+    let isViewingOwnPlans = false;
+    if (query.userId && query.viewerClerkId) {
+      const viewer = await this.prisma.findUserByIdOrClerkId(query.viewerClerkId);
+      isViewingOwnPlans = Boolean(viewer && viewer.id === query.userId);
+    }
+
+    const where: Prisma.PlanWhereInput = isViewingOwnPlans
+      ? { status: { in: ['ACTIVE', 'PENDING', 'REJECTED'] } }
+      : { status: 'ACTIVE' };
 
     if (query.categoryId) {
       where.categories = { some: { OR: [{ id: query.categoryId }, { slug: query.categoryId }] } };
@@ -202,6 +210,7 @@ export class PlansService {
         latitude: dto.latitude ?? cityLocation?.lat ?? null,
         longitude: dto.longitude ?? cityLocation?.lng ?? null,
         locationSource: hasGpsCoordinates ? LocationSource.GPS : LocationSource.CITY,
+        status: 'PENDING',
         showInReels: dto.showInReels ?? true,
         ...eligibility,
         userId: user.id,
@@ -216,7 +225,10 @@ export class PlansService {
         user: { select: { id: true, nom: true, avatarUrl: true } },
       },
     });
-    await this.redis.bumpFeedRevision();
+    await Promise.all([
+      this.redis.bumpFeedRevision(),
+      this.redis.recordUserActivity(user.id),
+    ]);
     return plan;
   }
 

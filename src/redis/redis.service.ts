@@ -297,6 +297,83 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async recordUserActivity(userId: string): Promise<void> {
+    if (!this.client || !userId) return;
+    const now = Date.now();
+    const dayKey = `admin:daily_active:${new Date(now).toISOString().slice(0, 10)}`;
+    const cutoff = now - 10 * 60 * 1000;
+    try {
+      await Promise.all([
+        this.client.zadd('admin:active_users', now, userId),
+        this.client.zremrangebyscore('admin:active_users', '-inf', cutoff),
+        this.client.sadd(dayKey, userId),
+        this.client.expire(dayKey, 10 * 86400),
+      ]);
+    } catch (error) {
+      this.logOperationFailure('enregistrement activité utilisateur', error);
+    }
+  }
+
+  async getActiveUserIds(windowMs = 10 * 60 * 1000): Promise<string[]> {
+    if (!this.client) return [];
+    const cutoff = Date.now() - windowMs;
+    try {
+      return await this.client.zrangebyscore('admin:active_users', cutoff, '+inf');
+    } catch (error) {
+      this.logOperationFailure('lecture utilisateurs actifs', error);
+      return [];
+    }
+  }
+
+  async getDailyActiveUserIds(dateKey: string): Promise<string[]> {
+    return this.getSetMembers(`admin:daily_active:${dateKey}`);
+  }
+
+  async pushAdminAuditLog(entry: {
+    id: string;
+    action: string;
+    targetType: string;
+    targetId?: string;
+    details?: string;
+    adminId?: string;
+    adminEmail?: string;
+    createdAt: string;
+  }): Promise<void> {
+    if (!this.client) return;
+    try {
+      await this.client.lpush('admin:audit_logs', JSON.stringify(entry));
+      await this.client.ltrim('admin:audit_logs', 0, 199);
+    } catch (error) {
+      this.logOperationFailure('écriture journal admin', error);
+    }
+  }
+
+  async getAdminAuditLogs(limit = 50): Promise<Array<{
+    id: string;
+    action: string;
+    targetType: string;
+    targetId?: string;
+    details?: string;
+    adminId?: string;
+    adminEmail?: string;
+    createdAt: string;
+  }>> {
+    if (!this.client) return [];
+    try {
+      const raw = await this.client.lrange('admin:audit_logs', 0, Math.max(0, limit - 1));
+      return raw.flatMap((item) => {
+        try {
+          return [JSON.parse(item)];
+        } catch {
+          return [];
+        }
+      });
+    } catch (error) {
+      this.logOperationFailure('lecture journal admin', error);
+      return [];
+    }
+  }
+
   private logOperationFailure(operation: string, error: unknown): void {
     const message = error instanceof Error ? error.message : String(error);
     this.logger.warn(

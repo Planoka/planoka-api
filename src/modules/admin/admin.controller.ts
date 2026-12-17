@@ -172,6 +172,24 @@ export class AdminController {
     return this.reportsService.findAll();
   }
 
+  @Patch('reports/:id')
+  @ApiBearerAuth('Clerk JWT')
+  @ApiOperation({ summary: 'Traiter un signalement (résoudre, écarter, ou rejeter le plan)' })
+  updateReport(
+    @Param('id') id: string,
+    @Body() body: { status: 'PENDING' | 'RESOLVED' | 'DISMISSED'; rejectPlan?: boolean },
+    @CurrentUser() admin: AuthenticatedUser,
+  ) {
+    return this.adminService.updateReport(id, body as never, admin);
+  }
+
+  @Get('logs')
+  @ApiBearerAuth('Clerk JWT')
+  @ApiOperation({ summary: 'Journal des actions administrateur récentes' })
+  getLogs(@Query('limit') limit = '50') {
+    return this.adminService.getLogs(Number(limit) || 50);
+  }
+
   // ─── Sessions journalières ──────────────────────────────────────
   @Get('stats/sessions/daily')
   @ApiBearerAuth('Clerk JWT')
@@ -247,16 +265,24 @@ export class AdminController {
   updatePlan(
     @Param('id') id: string,
     @Body() body: ModeratePlanDto,
+    @CurrentUser() admin: AuthenticatedUser,
   ) {
-    return this.adminService.updatePlan(id, body);
+    return this.adminService.updatePlan(id, body, admin);
   }
 
   // ─── Recalcul du cache feed ────────────────────────────────────
   @Post('feed/refresh')
   @ApiBearerAuth('Clerk JWT')
   @ApiOperation({ summary: 'Invalider et rafraîchir le cache du feed' })
-  async refreshFeedCache() {
+  async refreshFeedCache(@CurrentUser() admin: AuthenticatedUser) {
     const revision = await this.redis.bumpFeedRevision();
+    await this.adminService.recordAuditLog({
+      action: 'FEED_CACHE_REFRESHED',
+      targetType: 'FEED',
+      details: `revision=${revision}`,
+      adminId: admin?.id,
+      adminEmail: admin?.email,
+    });
     return { success: true, revision, message: 'Cache du feed invalidé' };
   }
 }

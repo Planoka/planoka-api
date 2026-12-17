@@ -6,6 +6,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../redis/redis.service';
 import { CurrentUser } from './current-user.decorator';
 import { createClerkClient } from '@clerk/backend';
 
@@ -25,7 +26,10 @@ const userProfileSelect = {
 
 @Controller('auth')
 export class AuthController {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private redis: RedisService,
+  ) {}
 
   @Post('sync')
   async syncUser(@CurrentUser() user: { clerkId: string }) {
@@ -34,7 +38,10 @@ export class AuthController {
       select: userProfileSelect,
     });
 
-    if (existing) return existing;
+    if (existing) {
+      await this.redis.recordUserActivity(existing.id);
+      return existing;
+    }
 
     const clerkSecretKey = process.env.CLERK_SECRET_KEY;
     if (!clerkSecretKey) {
@@ -63,7 +70,7 @@ export class AuthController {
           'Cette adresse e-mail est déjà associée à un autre compte.',
         );
       }
-      return this.prisma.user.update({
+      const updated = await this.prisma.user.update({
         where: { id: existingByEmail.id },
         data: {
           clerkId: user.clerkId,
@@ -71,9 +78,11 @@ export class AuthController {
         },
         select: userProfileSelect,
       });
+      await this.redis.recordUserActivity(updated.id);
+      return updated;
     }
 
-    return this.prisma.user.create({
+    const created = await this.prisma.user.create({
       data: {
         clerkId: user.clerkId,
         nom,
@@ -83,5 +92,7 @@ export class AuthController {
       },
       select: userProfileSelect,
     });
+    await this.redis.recordUserActivity(created.id);
+    return created;
   }
 }
