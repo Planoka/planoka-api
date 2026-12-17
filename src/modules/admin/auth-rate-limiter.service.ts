@@ -1,4 +1,4 @@
-import { Injectable, HttpException, HttpStatus, Logger } from '@nestjs/common';
+import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { RedisService } from '../../redis/redis.service';
 
 interface FailedAttempt {
@@ -8,7 +8,6 @@ interface FailedAttempt {
 
 @Injectable()
 export class AuthRateLimiterService {
-  private readonly logger = new Logger(AuthRateLimiterService.name);
   private readonly inMemoryAttempts = new Map<string, FailedAttempt>();
   private readonly MAX_ATTEMPTS = 5;
   private readonly BLOCK_DURATION_SECONDS = 15 * 60; // 15 minutes
@@ -19,6 +18,10 @@ export class AuthRateLimiterService {
     return `auth:ratelimit:${identifier.toLowerCase()}`;
   }
 
+  private getAtomicCountKey(identifier: string): string {
+    return `auth:ratelimit:count:${identifier.toLowerCase()}`;
+  }
+
   /**
    * Vérifie si l'adresse IP ou l'email est bloqué suite à trop de tentatives infructueuses
    */
@@ -26,7 +29,6 @@ export class AuthRateLimiterService {
     const key = this.getKey(identifier);
     const now = Date.now();
 
-    // 1. Essayer Redis
     try {
       const redisData = await this.redis.get(key);
       if (redisData && typeof redisData === 'object') {
@@ -40,14 +42,12 @@ export class AuthRateLimiterService {
             HttpStatus.TOO_MANY_REQUESTS,
           );
         }
+        return;
       }
-      return;
     } catch (err) {
       if (err instanceof HttpException) throw err;
-      // Si Redis échoue, on continue avec la mémoire locale
     }
 
-    // 2. Repli sur le stockage en mémoire
     const attempt = this.inMemoryAttempts.get(key);
     if (attempt && attempt.blockedUntil && attempt.blockedUntil > now) {
       const remainingMinutes = Math.max(1, Math.ceil((attempt.blockedUntil - now) / 60000));
@@ -59,25 +59,31 @@ export class AuthRateLimiterService {
   }
 
   /**
-   * Enregistre un échec de connexion et incrémente le compteur
+   * Enregistre un échec de connexion de façon atomique sur Redis avec repli mémoire
    */
   async recordFailedAttempt(identifier: string): Promise<void> {
     const key = this.getKey(identifier);
+    const atomicKey = this.getAtomicCountKey(identifier);
     const now = Date.now();
 
-    // Redis
     try {
-      const current = ((await this.redis.get(key)) as FailedAttempt) || { count: 0 };
-      current.count = (current.count || 0) + 1;
-      if (current.count >= this.MAX_ATTEMPTS) {
-        current.blockedUntil = now + this.BLOCK_DURATION_SECONDS * 1000;
+      const atomicCount = await this.redis.incrementWithTtl(
+        atomicKey,
+        this.BLOCK_DURATION_SECONDS,
+      );
+      if (atomicCount !== null) {
+        const record: FailedAttempt = {
+          count: atomicCount,
+          ...(atomicCount >= this.MAX_ATTEMPTS
+            ? { blockedUntil: now + this.BLOCK_DURATION_SECONDS * 1000 }
+            : {}),
+        };
+        await this.redis.set(key, record, this.BLOCK_DURATION_SECONDS);
       }
-      await this.redis.set(key, current, this.BLOCK_DURATION_SECONDS);
     } catch {
-      // Ignorer l'erreur Redis
+      // Ignorer l'erreur Redis et conserver le repli mémoire
     }
 
-    // En mémoire
     const currentMem = this.inMemoryAttempts.get(key) || { count: 0 };
     currentMem.count += 1;
     if (currentMem.count >= this.MAX_ATTEMPTS) {
@@ -91,8 +97,9 @@ export class AuthRateLimiterService {
    */
   async clearAttempts(identifier: string): Promise<void> {
     const key = this.getKey(identifier);
+    const atomicKey = this.getAtomicCountKey(identifier);
     try {
-      await this.redis.del(key);
+      await Promise.all([this.redis.del(key), this.redis.del(atomicKey)]);
     } catch {
       // Ignorer l'erreur Redis
     }

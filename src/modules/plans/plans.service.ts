@@ -53,6 +53,36 @@ export class PlansService {
     return cities[key] ?? null;
   }
 
+  private async attachViewerState<T extends { id: string }>(
+    plans: T[],
+    viewerClerkId?: string,
+  ): Promise<Array<T & { isBoosted?: boolean; isFavorited?: boolean }>> {
+    if (!viewerClerkId || plans.length === 0) return plans;
+    const viewer = await this.prisma.findUserByIdOrClerkId(viewerClerkId);
+    if (!viewer) return plans;
+
+    const planIds = plans.map((plan) => plan.id);
+    const [boosts, favorites] = await Promise.all([
+      this.prisma.boost.findMany({
+        where: { userId: viewer.id, planId: { in: planIds } },
+        select: { planId: true },
+      }),
+      this.prisma.favorite.findMany({
+        where: { userId: viewer.id, planId: { in: planIds } },
+        select: { planId: true },
+      }),
+    ]);
+
+    const boostedSet = new Set(boosts.map((b) => b.planId));
+    const favoritedSet = new Set(favorites.map((f) => f.planId));
+
+    return plans.map((plan) => ({
+      ...plan,
+      isBoosted: boostedSet.has(plan.id),
+      isFavorited: favoritedSet.has(plan.id),
+    }));
+  }
+
   async findAll(query: {
     page?: number;
     limit?: number;
@@ -62,6 +92,7 @@ export class PlansService {
     favoritedBy?: string;
     boostedBy?: string;
     search?: string;
+    viewerClerkId?: string;
   }) {
     const page = query.page === undefined ? 1 : Number(query.page);
     const limit = query.limit === undefined ? 20 : Number(query.limit);
@@ -130,8 +161,10 @@ export class PlansService {
       this.prisma.plan.count({ where }),
     ]);
 
+    const enriched = await this.attachViewerState(data, query.viewerClerkId);
+
     return {
-      data,
+      data: enriched,
       meta: {
         total,
         page,
@@ -207,7 +240,8 @@ export class PlansService {
         throw new NotFoundException('Plan introuvable');
       }
     }
-    return plan;
+    const [enriched] = await this.attachViewerState([plan], clerkId);
+    return enriched;
   }
 
   async update(id: string, clerkId: string, dto: UpdatePlanDto) {
@@ -310,13 +344,17 @@ export class PlansService {
     return { success: true, message: 'Plan supprimé avec succès' };
   }
 
-  async mapSearch(query: { q?: string; ville?: string; categoryId?: string; page?: number; limit?: number }) {
+  async mapSearch(
+    query: { q?: string; ville?: string; categoryId?: string; page?: number; limit?: number },
+    viewerClerkId?: string,
+  ) {
     const result = await this.findAll({
       page: query.page,
       limit: query.limit ?? 100,
       ville: query.ville,
       categoryId: query.categoryId,
       search: query.q,
+      viewerClerkId,
     });
     return { ...result, plans: result.data };
   }

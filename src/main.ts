@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
@@ -6,12 +7,29 @@ import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 
+const LOCAL_ORIGINS = [
+  'http://localhost:3000',
+  'http://localhost:3001',
+  'http://localhost:3002',
+  'http://localhost:3003',
+  'http://localhost:3004',
+  'http://127.0.0.1:3000',
+  'http://127.0.0.1:3001',
+  'http://127.0.0.1:3002',
+  'http://127.0.0.1:3003',
+  'http://127.0.0.1:3004',
+];
+
+function isAllowedLocalOrigin(origin: string): boolean {
+  return LOCAL_ORIGINS.includes(origin);
+}
+
 async function bootstrap() {
   const isProduction = process.env.NODE_ENV === 'production';
   const jwtSecret = process.env.JWT_SECRET;
-  const allowedOrigins = (
+  const configuredOrigins = (
     process.env.CORS_ORIGINS ??
-    (isProduction ? '' : 'http://localhost:3001,http://localhost:3000')
+    (isProduction ? '' : LOCAL_ORIGINS.join(','))
   )
     .split(',')
     .map((origin) => origin.trim())
@@ -20,12 +38,13 @@ async function bootstrap() {
   if (isProduction && (!jwtSecret || jwtSecret.length < 32)) {
     throw new Error('JWT_SECRET must be configured with at least 32 characters in production.');
   }
-  if (isProduction && allowedOrigins.length === 0) {
+  if (isProduction && configuredOrigins.length === 0) {
     throw new Error('CORS_ORIGINS must contain the allowed frontend origins in production.');
   }
   if (
     isProduction &&
-    allowedOrigins.some((origin) => {
+    configuredOrigins.some((origin) => {
+      if (isAllowedLocalOrigin(origin)) return false;
       try {
         const parsed = new URL(origin);
         return origin === '*' || parsed.protocol !== 'https:' || parsed.origin !== origin;
@@ -34,15 +53,22 @@ async function bootstrap() {
       }
     })
   ) {
-    throw new Error('CORS_ORIGINS must contain exact HTTPS origins in production.');
+    throw new Error('CORS_ORIGINS must contain exact HTTPS origins (or allowed localhost:3000-3004 origins) in production.');
   }
 
+  const allowedOrigins = Array.from(new Set([...configuredOrigins, ...LOCAL_ORIGINS]));
+
   // rawBody: true est obligatoire pour vérifier la signature du webhook Clerk (Svix)
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  app.set('trust proxy', 1);
 
   // Sécurité HTTP
   app.use(helmet());
-  app.enableCors({ origin: allowedOrigins, credentials: true });
+  app.enableCors({
+    origin: allowedOrigins,
+    credentials: true,
+    exposedHeaders: ['X-Feed-Session-Id'],
+  });
 
   // Préfixe global : tous les endpoints commencent par /api
   app.setGlobalPrefix('api');

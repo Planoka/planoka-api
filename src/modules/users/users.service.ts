@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { RedisService } from '../../redis/redis.service';
@@ -65,6 +65,7 @@ export class UsersService {
         id: true,
         nom: true,
         avatarUrl: true,
+        role: true,
         ville: true,
         createdAt: true,
         _count: {
@@ -128,11 +129,21 @@ export class UsersService {
     const user = await this.prisma.findUserByIdOrClerkId(clerkId);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
+    const uniqueIds = Array.from(new Set(categoryIds ?? []));
+    if (uniqueIds.length > 0) {
+      const existingCount = await this.prisma.category.count({
+        where: { id: { in: uniqueIds } },
+      });
+      if (existingCount !== uniqueIds.length) {
+        throw new BadRequestException('Une ou plusieurs catégories sont introuvables');
+      }
+    }
+
     await this.prisma.userInterest.deleteMany({ where: { userId: user.id } });
 
-    if (categoryIds && categoryIds.length > 0) {
+    if (uniqueIds.length > 0) {
       await this.prisma.userInterest.createMany({
-        data: categoryIds.map((categoryId) => ({ userId: user.id, categorieId: categoryId })),
+        data: uniqueIds.map((categoryId) => ({ userId: user.id, categorieId: categoryId })),
       });
     }
     await this.redis.bumpFeedRevision();

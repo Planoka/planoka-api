@@ -17,6 +17,8 @@ import { Public } from '../auth/roles.decorator';
  * Algorithme : HMAC-SHA256 sur "${svix-id}.${svix-timestamp}.${rawBody}"
  * Les buffers sont comparés en binaire pour éviter les erreurs de taille avec timingSafeEqual.
  */
+const SVIX_TOLERANCE_SECONDS = 300;
+
 function verifySvixSignature(
   rawBody: Buffer,
   svixId: string,
@@ -24,6 +26,15 @@ function verifySvixSignature(
   svixSignature: string,
   secret: string,
 ): void {
+  const timestampSeconds = Number(svixTimestamp);
+  if (!Number.isInteger(timestampSeconds)) {
+    throw new BadRequestException('Timestamp webhook invalide');
+  }
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSeconds - timestampSeconds) > SVIX_TOLERANCE_SECONDS) {
+    throw new BadRequestException('Webhook expiré');
+  }
+
   // Retirer le préfixe "whsec_" et décoder en base64 → Buffer binaire
   const secretBytes = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
 

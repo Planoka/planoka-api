@@ -10,6 +10,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { DeleteMediaDto } from './dto/delete-media.dto';
+import { UploadSignatureDto } from './dto/upload-signature.dto';
 import { MediaService } from './media.service';
 
 const allowedMimeTypes = new Set([
@@ -81,6 +82,14 @@ export class MediaController {
     }
 
     return this.mediaService.uploadMedia(file, user.clerkId);
+  }
+
+  @Post('signature')
+  getUploadSignature(
+    @Body() body: UploadSignatureDto,
+    @CurrentUser() user: { clerkId: string },
+  ) {
+    return this.mediaService.getUploadSignature(user.clerkId, body?.resourceType ?? 'image');
   }
 
   @Post('delete')

@@ -1,11 +1,12 @@
-import { IsEnum, IsString, IsNotEmpty } from 'class-validator';
+import { IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
 import { ReportReason } from '@prisma/client';
 
 export class CreateReportDto {
   @IsEnum(ReportReason)
-  raison: ReportReason;
+  raison!: ReportReason;
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  description: string | undefined;
+  @MaxLength(1000)
+  description?: string;
 }

@@ -11,6 +11,12 @@ describe('PlansService', () => {
       findMany: jest.fn(),
       findUnique: jest.fn(),
     },
+    boost: {
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    favorite: {
+      findMany: jest.fn().mockResolvedValue([]),
+    },
     findUserByIdOrClerkId: jest.fn(),
   };
   const redis = { bumpFeedRevision: jest.fn() };
@@ -65,7 +71,13 @@ describe('PlansService', () => {
     };
     prisma.plan.findUnique.mockResolvedValue(plan);
     prisma.findUserByIdOrClerkId.mockResolvedValue({ id: 'owner-id', role: 'USER' });
+    prisma.boost.findMany.mockResolvedValue([]);
+    prisma.favorite.findMany.mockResolvedValue([]);
 
-    await expect(service.findOne('pending-plan', 'owner-clerk-id')).resolves.toBe(plan);
+    await expect(service.findOne('pending-plan', 'owner-clerk-id')).resolves.toMatchObject({
+      ...plan,
+      isBoosted: false,
+      isFavorited: false,
+    });
   });
 });

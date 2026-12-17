@@ -13,6 +13,7 @@ import { AuthRateLimiterService } from './auth-rate-limiter.service';
 import { AdminLoginDto } from './dto/admin-login.dto';
 import { CreateAdminUserDto } from './dto/create-admin-user.dto';
 import { AssignRoleDto } from './dto/assign-role.dto';
+import { ModeratePlanDto } from './dto/moderate-plan.dto';
 import { UpdateAdminUserDto } from './dto/update-admin-user.dto';
 import { PlanStatus, ReelFormat, Role, Prisma } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
@@ -484,8 +485,12 @@ export class AdminService {
   }
 
   // ─── Modérer un plan (changer status / featured) ──────────────
-  async updatePlan(id: string, data: { status?: string; isFeatured?: boolean }) {
-    return this.prisma.plan.update({ where: { id }, data: data as any });
+  async updatePlan(id: string, data: ModeratePlanDto) {
+    const updateData: Prisma.PlanUpdateInput = {
+      ...(data.status !== undefined ? { status: data.status } : {}),
+      ...(data.isFeatured !== undefined ? { isFeatured: data.isFeatured } : {}),
+    };
+    return this.prisma.plan.update({ where: { id }, data: updateData });
   }
 
   async getReelStats() {

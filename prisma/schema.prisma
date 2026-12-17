@@ -234,7 +234,7 @@ model Comment {
 
   plan   Plan @relation(fields: [planId], references: [id], onDelete: Cascade)
   user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  parent Comment?  @relation("CommentReplies", fields: [parentId], references: [id])
+  parent Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
   
   replies Comment[] @relation("CommentReplies")
 

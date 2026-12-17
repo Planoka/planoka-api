@@ -233,6 +233,21 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async incrementWithTtl(key: string, ttlSeconds: number): Promise<number | null> {
+    if (!this.client) return null;
+
+    try {
+      const count = await this.client.incr(key);
+      if (count === 1 && ttlSeconds > 0) {
+        await this.client.expire(key, ttlSeconds);
+      }
+      return count;
+    } catch (error) {
+      this.logOperationFailure('incrément atomique', error);
+      return null;
+    }
+  }
+
   async getSetMembers(key: string): Promise<string[]> {
     if (!this.client) return [];
     try {

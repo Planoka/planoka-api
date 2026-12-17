@@ -41,7 +41,7 @@ export class FeedController {
   // Top boosts de la semaine — public (visiteurs non connectés)
   @Public()
   @Get('top')
-  getTopWeekly() {
-    return this.feedService.getTopWeekly();
+  getTopWeekly(@CurrentUser() user?: { clerkId?: string }) {
+    return this.feedService.getTopWeekly(user?.clerkId);
   }
 }

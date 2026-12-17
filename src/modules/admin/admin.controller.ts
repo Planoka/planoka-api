@@ -29,6 +29,7 @@ import { RedisService } from '../../redis/redis.service';
 import { AdminLoginDto } from './dto/admin-login.dto';
 import { CreateAdminUserDto } from './dto/create-admin-user.dto';
 import { AssignRoleDto } from './dto/assign-role.dto';
+import { ModeratePlanDto } from './dto/moderate-plan.dto';
 import { UpdateAdminUserDto } from './dto/update-admin-user.dto';
 import { ReelFormat, Role } from '@prisma/client';
 import { FeedConfigurationService } from '../feed/feed-config.service';
@@ -245,7 +246,7 @@ export class AdminController {
   @ApiOperation({ summary: 'Modérer un plan (statut ou mise en avant)' })
   updatePlan(
     @Param('id') id: string,
-    @Body() body: { status?: string; isFeatured?: boolean },
+    @Body() body: ModeratePlanDto,
   ) {
     return this.adminService.updatePlan(id, body);
   }

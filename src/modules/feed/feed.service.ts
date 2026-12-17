@@ -62,9 +62,10 @@ export class FeedService {
 
     const { version, settings } = await this.configuration.getConfiguration();
     if (!settings.enabled) {
+      const legacyPlans = await this.getLegacyRecommended(clerkId, user.ville, user.interests);
       return {
         sessionId,
-        plans: await this.getLegacyRecommended(clerkId, user.ville, user.interests),
+        plans: await this.attachViewerState(legacyPlans, user.id),
       };
     }
     const revision = await this.redis.getFeedRevision();
@@ -117,12 +118,14 @@ export class FeedService {
       include: feedPlanInclude,
     });
     const byId = new Map(plans.map((plan) => [plan.id, plan]));
+    const ordered = entries.flatMap((entry) => {
+      const plan = byId.get(entry.id);
+      return plan ? [{ ...plan, source: entry.source }] : [];
+    });
+    const enriched = await this.attachViewerState(ordered, user.id);
     return {
       sessionId,
-      plans: entries.flatMap((entry) => {
-        const plan = byId.get(entry.id);
-        return plan ? [{ ...plan, source: entry.source }] : [];
-      }),
+      plans: enriched,
     };
   }
 
@@ -306,10 +309,42 @@ export class FeedService {
     return candidates;
   }
 
-  async getTopWeekly() {
+  private async attachViewerState<T extends { id: string }>(
+    plans: T[],
+    viewerIdOrClerkId?: string,
+  ): Promise<Array<T & { isBoosted?: boolean; isFavorited?: boolean }>> {
+    if (!viewerIdOrClerkId || plans.length === 0) return plans;
+    const viewer = await this.prisma.findUserByIdOrClerkId(viewerIdOrClerkId);
+    if (!viewer) return plans;
+
+    const planIds = plans.map((plan) => plan.id);
+    const [boosts, favorites] = await Promise.all([
+      this.prisma.boost.findMany({
+        where: { userId: viewer.id, planId: { in: planIds } },
+        select: { planId: true },
+      }),
+      this.prisma.favorite.findMany({
+        where: { userId: viewer.id, planId: { in: planIds } },
+        select: { planId: true },
+      }),
+    ]);
+
+    const boostedSet = new Set(boosts.map((b) => b.planId));
+    const favoritedSet = new Set(favorites.map((f) => f.planId));
+
+    return plans.map((plan) => ({
+      ...plan,
+      isBoosted: boostedSet.has(plan.id),
+      isFavorited: favoritedSet.has(plan.id),
+    }));
+  }
+
+  async getTopWeekly(viewerClerkId?: string) {
     const cacheKey = 'feed:top_weekly';
     const cached = await this.redis.get(cacheKey);
-    if (cached) return cached;
+    if (Array.isArray(cached)) {
+      return this.attachViewerState(cached as FeedPlan[], viewerClerkId);
+    }
 
     const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const plans = await this.prisma.plan.findMany({
@@ -319,6 +354,6 @@ export class FeedService {
       orderBy: { boostsCount: 'desc' },
     });
     await this.redis.set(cacheKey, plans, 600);
-    return plans;
+    return this.attachViewerState(plans, viewerClerkId);
   }
 }

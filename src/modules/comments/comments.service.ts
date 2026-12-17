@@ -3,6 +3,15 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { NotificationsService } from '../notifications/notifications.service';
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 @Injectable()
 export class CommentsService {
   constructor(
@@ -51,12 +60,16 @@ export class CommentsService {
 
       // Envoi Email
       if (planOwner.email) {
+        const safeOwnerName = escapeHtml(planOwner.nom);
+        const safeAuthorName = escapeHtml(user.nom);
+        const safePlanTitle = escapeHtml(plan.titre);
+        const safeContent = escapeHtml(dto.contenu);
         const emailHtml = `
           <div style="font-family: sans-serif; padding: 20px; color: #333;">
-            <h2>Bonjour ${planOwner.nom},</h2>
-            <p><strong>${user.nom}</strong> a laissé un commentaire sur votre plan <strong>${plan.titre}</strong> :</p>
+            <h2>Bonjour ${safeOwnerName},</h2>
+            <p><strong>${safeAuthorName}</strong> a laissé un commentaire sur votre plan <strong>${safePlanTitle}</strong> :</p>
             <blockquote style="background: #f5f5f5; padding: 15px; border-left: 4px solid #FF6B35; margin: 15px 0;">
-              "${dto.contenu}"
+              "${safeContent}"
             </blockquote>
             <p>Pour y répondre, ouvrez l'application Planoka.</p>
             <br />
@@ -90,26 +103,49 @@ export class CommentsService {
     });
   }
 
-  async remove(commentId: string, clerkId: string) {
+  async remove(commentId: string, clerkId: string, planId?: string) {
     const user = await this.prisma.findUserByIdOrClerkId(clerkId);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
     const comment = await this.prisma.comment.findUnique({ where: { id: commentId } });
-    if (!comment) throw new NotFoundException('Commentaire introuvable');
+    if (!comment || (planId && comment.planId !== planId)) {
+      throw new NotFoundException('Commentaire introuvable');
+    }
 
     // Seul l'auteur ou un admin peut supprimer
     if (comment.userId !== user.id && user.role !== 'ADMIN') {
       throw new ForbiddenException('Vous ne pouvez pas supprimer ce commentaire');
     }
 
-    // Décrémenter le compteur du plan en même temps
-    await this.prisma.$transaction([
-      this.prisma.comment.delete({ where: { id: commentId } }),
-      this.prisma.plan.update({
+    // Compter les réponses directes/indirectes supprimées en cascade pour ajuster commentsCount
+    const allPlanComments = await this.prisma.comment.findMany({
+      where: { planId: comment.planId },
+      select: { id: true, parentId: true },
+    });
+    const toDelete = new Set<string>([commentId]);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const item of allPlanComments) {
+        if (item.parentId && toDelete.has(item.parentId) && !toDelete.has(item.id)) {
+          toDelete.add(item.id);
+          added = true;
+        }
+      }
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.comment.delete({ where: { id: commentId } });
+      const plan = await tx.plan.findUnique({
         where: { id: comment.planId },
-        data: { commentsCount: { decrement: 1 } },
-      }),
-    ]);
+        select: { commentsCount: true },
+      });
+      const nextCount = Math.max(0, (plan?.commentsCount ?? 0) - toDelete.size);
+      await tx.plan.update({
+        where: { id: comment.planId },
+        data: { commentsCount: nextCount },
+      });
+    });
 
     return { success: true, message: 'Commentaire supprimé' };
   }

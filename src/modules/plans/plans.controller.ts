@@ -31,14 +31,28 @@ export class PlansController {
     @Query('favoritedBy') favoritedBy?: string,
     @Query('boostedBy') boostedBy?: string,
     @Query('search') search?: string,
+    @CurrentUser() user?: { clerkId?: string },
   ) {
-    return this.plansService.findAll({ page, limit, categoryId, ville, userId, favoritedBy, boostedBy, search });
+    return this.plansService.findAll({
+      page,
+      limit,
+      categoryId,
+      ville,
+      userId,
+      favoritedBy,
+      boostedBy,
+      search,
+      viewerClerkId: user?.clerkId,
+    });
   }
 
   @Public()
   @Get('map-search')
-  mapSearch(@Query() query: { q?: string; ville?: string; categoryId?: string; page?: number; limit?: number }) {
-    return this.plansService.mapSearch(query);
+  mapSearch(
+    @Query() query: { q?: string; ville?: string; categoryId?: string; page?: number; limit?: number },
+    @CurrentUser() user?: { clerkId?: string },
+  ) {
+    return this.plansService.mapSearch(query, user?.clerkId);
   }
 
   @Post()

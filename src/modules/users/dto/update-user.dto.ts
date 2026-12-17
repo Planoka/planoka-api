@@ -1,12 +1,14 @@
-import { IsString, IsOptional, IsEnum } from 'class-validator';
+import { IsEnum, IsOptional, IsString, IsUrl, MaxLength } from 'class-validator';
 import { Langue, Theme } from '@prisma/client';
 
 export class UpdateUserDto {
   @IsString()
   @IsOptional()
+  @MaxLength(80)
   nom?: string;
 
-  @IsString()
+  @IsUrl({ protocols: ['https'], require_tld: true })
+  @MaxLength(500)
   @IsOptional()
   avatarUrl?: string;
 
@@ -20,5 +22,6 @@ export class UpdateUserDto {
 
   @IsString()
   @IsOptional()
+  @MaxLength(80)
   ville?: string;
 }

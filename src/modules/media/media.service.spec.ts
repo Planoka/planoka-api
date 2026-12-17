@@ -15,4 +15,10 @@ describe('MediaService', () => {
       service.deleteMedia(['planoka/current-user/photo'], '../current-user'),
     ).rejects.toThrow('Identifiant utilisateur invalide');
   });
+
+  it('rejects invalid owner identifiers when requesting upload signature', () => {
+    expect(() => service.getUploadSignature('../current-user', 'image')).toThrow(
+      'Identifiant utilisateur invalide',
+    );
+  });
 });

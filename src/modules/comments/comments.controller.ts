@@ -29,9 +29,10 @@ export class CommentsController {
   // DELETE /api/plans/:planId/comments/:commentId
   @Delete(':commentId')
   remove(
+    @Param('planId') planId: string,
     @Param('commentId') commentId: string,
     @CurrentUser() user: { clerkId: string },
   ) {
-    return this.commentsService.remove(commentId, user.clerkId);
+    return this.commentsService.remove(commentId, user.clerkId, planId);
   }
 }

@@ -1,9 +1,4 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  InternalServerErrorException,
-} from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
 import { MediaProcessingStatus } from '@prisma/client';
 import { v2 as cloudinary } from 'cloudinary';
 import { Readable } from 'stream';
@@ -73,6 +68,33 @@ export class MediaService {
     });
   }
 
+  getUploadSignature(ownerId: string, resourceType: 'image' | 'video' = 'image') {
+    if (!/^[\w-]{1,128}$/.test(ownerId)) {
+      throw new BadRequestException('Identifiant utilisateur invalide');
+    }
+
+    const config = cloudinary.config();
+    if (!config.cloud_name || !config.api_key || !config.api_secret) {
+      throw new ServiceUnavailableException('Cloudinary n’est pas configuré sur le serveur.');
+    }
+
+    const timestamp = Math.floor(Date.now() / 1000);
+    const folder = `planoka/${ownerId}`;
+    const signature = cloudinary.utils.api_sign_request(
+      { folder, timestamp },
+      config.api_secret,
+    );
+
+    return {
+      signature,
+      timestamp,
+      apiKey: config.api_key,
+      cloudName: config.cloud_name,
+      folder,
+      resourceType,
+    };
+  }
+
   async deleteMedia(publicIds: string[], ownerId: string) {
     if (!/^[\w-]{1,128}$/.test(ownerId)) {
       throw new BadRequestException('Identifiant utilisateur invalide');
@@ -85,8 +107,11 @@ export class MediaService {
 
     const results: Array<{ publicId: string; result: string }> = [];
     for (const publicId of publicIds) {
-      const { result } = await cloudinary.uploader.destroy(publicId, { resource_type: 'auto' });
-      results.push({ publicId, result });
+      let destroyRes = await cloudinary.uploader.destroy(publicId, { resource_type: 'image' });
+      if (destroyRes?.result === 'not found') {
+        destroyRes = await cloudinary.uploader.destroy(publicId, { resource_type: 'video' });
+      }
+      results.push({ publicId, result: destroyRes?.result ?? 'unknown' });
     }
     return { deleted: results };
   }
