@@ -247,6 +247,7 @@ export class AdminController {
     @Query('limit') limit = '20',
     @Query('status') status?: string,
     @Query('format') format?: string,
+    @Query('search') search?: string,
   ) {
     if (
       format &&
@@ -255,8 +256,50 @@ export class AdminController {
       throw new BadRequestException('format invalide.');
     }
     return this.redis.runAdminDatabaseQueue(() =>
-      this.adminService.getPlans(+page, +limit, status, format as ReelFormat | undefined),
+      this.adminService.getPlans(+page, +limit, status, format as ReelFormat | undefined, search),
     );
+  }
+
+  @Delete('plans/:id')
+  @ApiBearerAuth('Clerk JWT')
+  @ApiOperation({ summary: 'Supprimer définitivement un plan' })
+  deletePlan(
+    @Param('id') id: string,
+    @CurrentUser() admin: AuthenticatedUser,
+  ) {
+    return this.adminService.deletePlan(id, admin);
+  }
+
+  // ─── Gestion des Catégories ────────────────────────────────────
+  @Post('categories')
+  @ApiBearerAuth('Clerk JWT')
+  @ApiOperation({ summary: 'Créer une nouvelle catégorie' })
+  createCategory(
+    @Body() body: { nomFr: string; nomEn: string; slug?: string; icone?: string; couleur?: string },
+    @CurrentUser() admin: AuthenticatedUser,
+  ) {
+    return this.adminService.createCategory(body, admin);
+  }
+
+  @Patch('categories/:id')
+  @ApiBearerAuth('Clerk JWT')
+  @ApiOperation({ summary: 'Modifier une catégorie existante' })
+  updateCategory(
+    @Param('id') id: string,
+    @Body() body: { nomFr?: string; nomEn?: string; slug?: string; icone?: string; couleur?: string },
+    @CurrentUser() admin: AuthenticatedUser,
+  ) {
+    return this.adminService.updateCategory(id, body, admin);
+  }
+
+  @Delete('categories/:id')
+  @ApiBearerAuth('Clerk JWT')
+  @ApiOperation({ summary: 'Supprimer une catégorie' })
+  deleteCategory(
+    @Param('id') id: string,
+    @CurrentUser() admin: AuthenticatedUser,
+  ) {
+    return this.adminService.deleteCategory(id, admin);
   }
 
   @Patch('plans/:id')

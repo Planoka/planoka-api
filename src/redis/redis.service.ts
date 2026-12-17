@@ -374,6 +374,51 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async pushUserNotification<T>(userId: string, notification: T, maxItems = 100): Promise<void> {
+    if (!this.client || !userId) return;
+    const key = `notifications:user:${userId}`;
+    try {
+      await this.client.lpush(key, JSON.stringify(notification));
+      await this.client.ltrim(key, 0, maxItems - 1);
+      await this.client.expire(key, 60 * 86400);
+    } catch (error) {
+      this.logOperationFailure('écriture notification utilisateur', error);
+    }
+  }
+
+  async getUserNotifications<T>(userId: string): Promise<T[]> {
+    if (!this.client || !userId) return [];
+    const key = `notifications:user:${userId}`;
+    try {
+      const raw = await this.client.lrange(key, 0, 99);
+      return raw.flatMap((item) => {
+        try {
+          return [JSON.parse(item) as T];
+        } catch {
+          return [];
+        }
+      });
+    } catch (error) {
+      this.logOperationFailure('lecture notifications utilisateur', error);
+      return [];
+    }
+  }
+
+  async replaceUserNotifications<T>(userId: string, items: T[]): Promise<void> {
+    if (!this.client || !userId) return;
+    const key = `notifications:user:${userId}`;
+    try {
+      await this.client.del(key);
+      if (items.length > 0) {
+        const serialized = items.map((item) => JSON.stringify(item));
+        await this.client.rpush(key, ...serialized);
+        await this.client.expire(key, 60 * 86400);
+      }
+    } catch (error) {
+      this.logOperationFailure('mise à jour notifications utilisateur', error);
+    }
+  }
+
   private logOperationFailure(operation: string, error: unknown): void {
     const message = error instanceof Error ? error.message : String(error);
     this.logger.warn(

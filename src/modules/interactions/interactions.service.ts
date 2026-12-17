@@ -76,8 +76,18 @@ export class InteractionsService {
         }),
       ]);
 
-      // Envoyer une notification push au propriétaire du plan si ce n'est pas lui-même
+      // Envoyer une notification in-app + push au propriétaire du plan si ce n'est pas lui-même
       if (plan.userId !== user.id) {
+        await this.notifications.createInAppNotification({
+          userId: plan.userId,
+          type: 'boost',
+          title: 'Nouveau Boost',
+          message: `${user.nom} a boosté votre plan « ${plan.titre} »`,
+          planId: plan.id,
+          actorId: user.id,
+          actorName: user.nom,
+          actorAvatarUrl: user.avatarUrl,
+        });
         const planOwner = plan.user;
         if (planOwner.pushToken) {
           await this.notifications.sendPushNotification(

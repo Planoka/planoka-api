@@ -45,8 +45,19 @@ export class CommentsService {
     // Envoyer une notification à l'auteur du plan s'il est différent de l'auteur du commentaire
     if (plan.userId !== user.id) {
       const planOwner = plan.user;
-      const notificationTitle = 'Nouveau commentaire 💬';
-      const notificationBody = `${user.nom} a commenté votre plan "${plan.titre}"`;
+      const notificationTitle = 'Nouveau commentaire';
+      const notificationBody = `${user.nom} a commenté votre plan « ${plan.titre} »`;
+
+      await this.notifications.createInAppNotification({
+        userId: plan.userId,
+        type: 'comment',
+        title: notificationTitle,
+        message: notificationBody,
+        planId: plan.id,
+        actorId: user.id,
+        actorName: user.nom,
+        actorAvatarUrl: user.avatarUrl,
+      });
 
       // Envoi Push
       if (planOwner.pushToken) {

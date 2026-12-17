@@ -1,13 +1,34 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'node:crypto';
 import { Resend } from 'resend';
+import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../redis/redis.service';
+
+export interface InAppNotification {
+  id: string;
+  userId: string;
+  type: 'boost' | 'comment' | 'follow' | 'system';
+  title: string;
+  message: string;
+  planId?: string;
+  actorId?: string;
+  actorName?: string;
+  actorAvatarUrl?: string | null;
+  isRead: boolean;
+  createdAt: string;
+}
 
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
   private resend: Resend | null = null;
 
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
+  ) {
     const resendApiKey = this.configService.get<string>('RESEND_API_KEY');
     if (resendApiKey) {
       this.resend = new Resend(resendApiKey);
@@ -92,5 +113,77 @@ export class NotificationsService {
       this.logger.error(`Erreur lors de l'envoi du push à ${pushToken}:`, error);
       return { success: false, error };
     }
+  }
+
+  async createInAppNotification(input: {
+    userId: string;
+    type: InAppNotification['type'];
+    title: string;
+    message: string;
+    planId?: string;
+    actorId?: string;
+    actorName?: string;
+    actorAvatarUrl?: string | null;
+  }): Promise<InAppNotification | null> {
+    if (!input.userId || (input.actorId && input.actorId === input.userId)) {
+      return null;
+    }
+
+    const entry: InAppNotification = {
+      id: randomUUID(),
+      userId: input.userId,
+      type: input.type,
+      title: input.title,
+      message: input.message,
+      planId: input.planId,
+      actorId: input.actorId,
+      actorName: input.actorName,
+      actorAvatarUrl: input.actorAvatarUrl ?? null,
+      isRead: false,
+      createdAt: new Date().toISOString(),
+    };
+
+    await this.redis.pushUserNotification(input.userId, entry);
+    return entry;
+  }
+
+  async getUserNotifications(clerkId: string, page = 1, limit = 20) {
+    const user = await this.prisma.findUserByIdOrClerkId(clerkId);
+    if (!user) throw new NotFoundException('Utilisateur introuvable');
+
+    const all = await this.redis.getUserNotifications<InAppNotification>(user.id);
+    const unreadCount = all.filter((n) => !n.isRead).length;
+    const safeLimit = Math.min(Math.max(1, limit), 50);
+    const start = (Math.max(1, page) - 1) * safeLimit;
+    const items = all.slice(start, start + safeLimit);
+
+    return {
+      items,
+      unreadCount,
+      total: all.length,
+    };
+  }
+
+  async markAsRead(clerkId: string, notificationId: string) {
+    const user = await this.prisma.findUserByIdOrClerkId(clerkId);
+    if (!user) throw new NotFoundException('Utilisateur introuvable');
+
+    const all = await this.redis.getUserNotifications<InAppNotification>(user.id);
+    const updated = all.map((n) => (n.id === notificationId ? { ...n, isRead: true } : n));
+    await this.redis.replaceUserNotifications(user.id, updated);
+    return {
+      success: true,
+      unreadCount: updated.filter((n) => !n.isRead).length,
+    };
+  }
+
+  async markAllAsRead(clerkId: string) {
+    const user = await this.prisma.findUserByIdOrClerkId(clerkId);
+    if (!user) throw new NotFoundException('Utilisateur introuvable');
+
+    const all = await this.redis.getUserNotifications<InAppNotification>(user.id);
+    const updated = all.map((n) => ({ ...n, isRead: true }));
+    await this.redis.replaceUserNotifications(user.id, updated);
+    return { success: true, unreadCount: 0 };
   }
 }

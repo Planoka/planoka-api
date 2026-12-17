@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { PrismaService } from '../../prisma/prisma.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { RedisService } from '../../redis/redis.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const userProfileFields = {
   id: true,
@@ -22,6 +23,7 @@ export class UsersService {
   constructor(
     private prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async getMyProfile(clerkId: string) {
@@ -186,6 +188,15 @@ export class UsersService {
     } else {
       await this.prisma.follow.create({
         data: { followerId: viewer.id, followingId: targetUserId },
+      });
+      await this.notifications.createInAppNotification({
+        userId: targetUserId,
+        type: 'follow',
+        title: 'Nouvel abonné',
+        message: `${viewer.nom} s’est abonné à votre profil`,
+        actorId: viewer.id,
+        actorName: viewer.nom,
+        actorAvatarUrl: viewer.avatarUrl,
       });
       await this.redis.bumpFeedRevision();
       return { following: true, message: 'Abonné avec succès' };

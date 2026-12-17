@@ -10,6 +10,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { AuthRateLimiterService } from './auth-rate-limiter.service';
 import { AdminLoginDto } from './dto/admin-login.dto';
 import { CreateAdminUserDto } from './dto/create-admin-user.dto';
@@ -29,6 +30,7 @@ export class AdminService {
     private readonly jwtService: JwtService,
     private readonly rateLimiter: AuthRateLimiterService,
     private readonly redis: RedisService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // ─── Authentification Administrateur ─────────────────────────
@@ -554,11 +556,19 @@ export class AdminService {
   }
 
   // ─── Liste des plans pour modération ──────────────────────────
-  async getPlans(page = 1, limit = 20, status?: string, format?: ReelFormat) {
+  async getPlans(page = 1, limit = 20, status?: string, format?: ReelFormat, search?: string) {
     const skip = (page - 1) * limit;
     const where: Prisma.PlanWhereInput = {};
     if (status) where.status = status as PlanStatus;
     if (format) where.reelFormat = format;
+    if (search && search.trim().length > 0) {
+      const term = search.trim();
+      where.OR = [
+        { titre: { contains: term, mode: 'insensitive' } },
+        { ville: { contains: term, mode: 'insensitive' } },
+        { description: { contains: term, mode: 'insensitive' } },
+      ];
+    }
     const [data, total] = await Promise.all([
       this.prisma.plan.findMany({
         where,
@@ -576,6 +586,126 @@ export class AdminService {
     return { data, meta: { total, page, lastPage: Math.ceil(total / limit) } };
   }
 
+  async deletePlan(id: string, admin?: { id?: string; email?: string }) {
+    const plan = await this.prisma.plan.findUnique({ where: { id }, select: { id: true, titre: true } });
+    if (!plan) throw new NotFoundException('Plan introuvable');
+    await this.prisma.plan.delete({ where: { id } });
+    await this.redis.bumpFeedRevision();
+    await this.recordAuditLog({
+      action: 'PLAN_DELETED',
+      targetType: 'PLAN',
+      targetId: id,
+      details: plan.titre,
+      adminId: admin?.id,
+      adminEmail: admin?.email,
+    });
+    return { success: true, message: 'Plan supprimé' };
+  }
+
+  // ─── Gestion des Catégories ───────────────────────────────────
+  async createCategory(
+    dto: { nomFr: string; nomEn: string; slug?: string; icone?: string; couleur?: string },
+    admin?: { id?: string; email?: string },
+  ) {
+    const nomFr = dto.nomFr?.trim();
+    const nomEn = dto.nomEn?.trim() || nomFr;
+    if (!nomFr) throw new BadRequestException('Le nom français est requis.');
+
+    const rawSlug = (dto.slug?.trim() || nomFr)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60);
+    if (!rawSlug) throw new BadRequestException('Slug invalide.');
+
+    const existing = await this.prisma.category.findUnique({ where: { slug: rawSlug } });
+    if (existing) throw new ConflictException('Une catégorie avec ce slug existe déjà.');
+
+    const couleur = /^#[0-9a-fA-F]{6}$/.test(dto.couleur?.trim() ?? '')
+      ? dto.couleur!.trim()
+      : '#e8610a';
+    const icone = dto.icone?.trim().slice(0, 40) || '🏷️';
+
+    const created = await this.prisma.category.create({
+      data: { nomFr, nomEn, slug: rawSlug, icone, couleur },
+    });
+    await this.redis.bumpFeedRevision();
+    await this.recordAuditLog({
+      action: 'CATEGORY_CREATED',
+      targetType: 'CATEGORY',
+      targetId: created.id,
+      details: `${created.nomFr} (${created.slug})`,
+      adminId: admin?.id,
+      adminEmail: admin?.email,
+    });
+    return created;
+  }
+
+  async updateCategory(
+    id: string,
+    dto: { nomFr?: string; nomEn?: string; slug?: string; icone?: string; couleur?: string },
+    admin?: { id?: string; email?: string },
+  ) {
+    const existing = await this.prisma.category.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Catégorie introuvable');
+
+    const data: Prisma.CategoryUpdateInput = {};
+    if (dto.nomFr !== undefined) data.nomFr = dto.nomFr.trim();
+    if (dto.nomEn !== undefined) data.nomEn = dto.nomEn.trim();
+    if (dto.icone !== undefined) data.icone = dto.icone.trim().slice(0, 40);
+    if (dto.couleur !== undefined) {
+      if (!/^#[0-9a-fA-F]{6}$/.test(dto.couleur.trim())) {
+        throw new BadRequestException('Couleur hexadécimale invalide (ex: #e8610a).');
+      }
+      data.couleur = dto.couleur.trim();
+    }
+    if (dto.slug !== undefined) {
+      const cleanSlug = dto.slug
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 60);
+      if (!cleanSlug) throw new BadRequestException('Slug invalide.');
+      if (cleanSlug !== existing.slug) {
+        const conflict = await this.prisma.category.findUnique({ where: { slug: cleanSlug } });
+        if (conflict) throw new ConflictException('Ce slug est déjà utilisé.');
+      }
+      data.slug = cleanSlug;
+    }
+
+    const updated = await this.prisma.category.update({ where: { id }, data });
+    await this.redis.bumpFeedRevision();
+    await this.recordAuditLog({
+      action: 'CATEGORY_UPDATED',
+      targetType: 'CATEGORY',
+      targetId: id,
+      details: updated.nomFr,
+      adminId: admin?.id,
+      adminEmail: admin?.email,
+    });
+    return updated;
+  }
+
+  async deleteCategory(id: string, admin?: { id?: string; email?: string }) {
+    const existing = await this.prisma.category.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Catégorie introuvable');
+    await this.prisma.category.delete({ where: { id } });
+    await this.redis.bumpFeedRevision();
+    await this.recordAuditLog({
+      action: 'CATEGORY_DELETED',
+      targetType: 'CATEGORY',
+      targetId: id,
+      details: existing.nomFr,
+      adminId: admin?.id,
+      adminEmail: admin?.email,
+    });
+    return { success: true, message: 'Catégorie supprimée' };
+  }
+
   // ─── Modérer un plan (changer status / featured) ──────────────
   async updatePlan(id: string, data: ModeratePlanDto, admin?: { id?: string; email?: string }) {
     const updateData: Prisma.PlanUpdateInput = {
@@ -583,6 +713,31 @@ export class AdminService {
       ...(data.isFeatured !== undefined ? { isFeatured: data.isFeatured } : {}),
     };
     const updated = await this.prisma.plan.update({ where: { id }, data: updateData });
+    if (data.status === PlanStatus.ACTIVE) {
+      await this.notifications.createInAppNotification({
+        userId: updated.userId,
+        type: 'system',
+        title: 'Plan approuvé',
+        message: `Votre plan « ${updated.titre} » est maintenant en ligne !`,
+        planId: updated.id,
+      });
+    } else if (data.status === PlanStatus.REJECTED) {
+      await this.notifications.createInAppNotification({
+        userId: updated.userId,
+        type: 'system',
+        title: 'Plan non retenu',
+        message: `Votre plan « ${updated.titre} » n’a pas été validé par la modération.`,
+        planId: updated.id,
+      });
+    } else if (data.isFeatured === true) {
+      await this.notifications.createInAppNotification({
+        userId: updated.userId,
+        type: 'system',
+        title: 'Plan À la une',
+        message: `Votre plan « ${updated.titre} » a été mis en avant !`,
+        planId: updated.id,
+      });
+    }
     await this.recordAuditLog({
       action: data.status ? `PLAN_${data.status}` : 'PLAN_FEATURED',
       targetType: 'PLAN',
