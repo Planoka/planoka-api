@@ -17,6 +17,8 @@ import { CreateAdminUserDto } from './dto/create-admin-user.dto';
 import { AssignRoleDto } from './dto/assign-role.dto';
 import { ModeratePlanDto } from './dto/moderate-plan.dto';
 import { UpdateAdminUserDto } from './dto/update-admin-user.dto';
+import { UpdateAdminMeDto } from './dto/update-admin-me.dto';
+import { ChangeAdminPasswordDto } from './dto/change-admin-password.dto';
 import { PlanStatus, ReelFormat, ReportStatus, Role, Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import * as bcrypt from 'bcryptjs';
@@ -135,6 +137,74 @@ export class AdminService {
     }
 
     return admin;
+  }
+
+  async updateMe(adminId: string, dto: UpdateAdminMeDto) {
+    const data: Prisma.UserUpdateInput = {};
+    if (dto.nom !== undefined) data.nom = dto.nom.trim();
+    if (dto.ville !== undefined) data.ville = dto.ville.trim() || null;
+    if (dto.langue !== undefined) data.langue = dto.langue;
+
+    const updated = await this.prisma.user.update({
+      where: { id: adminId },
+      data,
+      select: {
+        id: true,
+        nom: true,
+        email: true,
+        role: true,
+        avatarUrl: true,
+        ville: true,
+        langue: true,
+        theme: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    await this.recordAuditLog({
+      action: 'ADMIN_PROFILE_UPDATED',
+      targetType: 'USER',
+      targetId: adminId,
+      details: updated.nom,
+      adminId: updated.id,
+      adminEmail: updated.email,
+    });
+    return updated;
+  }
+
+  async changePassword(adminId: string, dto: ChangeAdminPasswordDto) {
+    const admin = await this.prisma.user.findUnique({
+      where: { id: adminId },
+      select: { id: true, email: true, passwordHash: true },
+    });
+    if (!admin || !admin.passwordHash) {
+      throw new BadRequestException('Ce compte ne dispose pas d’un mot de passe local.');
+    }
+
+    const valid = await bcrypt.compare(dto.currentPassword, admin.passwordHash);
+    if (!valid) {
+      throw new UnauthorizedException('Le mot de passe actuel est incorrect.');
+    }
+    if (dto.currentPassword === dto.newPassword) {
+      throw new BadRequestException('Le nouveau mot de passe doit être différent de l’actuel.');
+    }
+
+    const nextHash = await bcrypt.hash(dto.newPassword, 12);
+    await this.prisma.user.update({
+      where: { id: adminId },
+      data: { passwordHash: nextHash },
+    });
+
+    await this.recordAuditLog({
+      action: 'ADMIN_PASSWORD_CHANGED',
+      targetType: 'USER',
+      targetId: adminId,
+      adminId: admin.id,
+      adminEmail: admin.email,
+    });
+
+    return { success: true, message: 'Mot de passe modifié avec succès.' };
   }
 
   // ─── Gestion des Utilisateurs & Rôles ─────────────────────────

@@ -105,6 +105,21 @@ export class UsersService {
       }
     }
 
+    const plans = await this.prisma.plan.findMany({
+      where: {
+        userId: user.id,
+        status: isOwnProfile ? { in: ['ACTIVE', 'PENDING', 'REJECTED'] } : 'ACTIVE',
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      include: {
+        media: { orderBy: { position: 'asc' } },
+        categories: true,
+        user: { select: { id: true, nom: true, avatarUrl: true } },
+        _count: { select: { favorites: true, comments: true, boosts: true } },
+      },
+    });
+
     return {
       id: user.id,
       nom: user.nom,
@@ -121,6 +136,7 @@ export class UsersService {
       plansCount,
       isFollowing,
       isOwnProfile,
+      plans,
     };
   }
 

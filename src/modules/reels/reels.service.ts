@@ -36,9 +36,24 @@ const reelPlanInclude = {
 } satisfies Prisma.PlanInclude;
 
 type ReelPlan = Prisma.PlanGetPayload<{ include: typeof reelPlanInclude }>;
+const reelCandidateSelect = {
+  id: true,
+  userId: true,
+  ville: true,
+  createdAt: true,
+  reelFormat: true,
+  reelReadyAt: true,
+  isFeatured: true,
+  categories: { select: { id: true } },
+  media: { select: { type: true, processingStatus: true } },
+  _count: { select: { favorites: true, comments: true, boosts: true } },
+  reelMetric: true,
+  reelLaunch: true,
+} satisfies Prisma.PlanSelect;
+type ReelCandidate = Prisma.PlanGetPayload<{ select: typeof reelCandidateSelect }>;
 type SessionEntry = { id: string; source: FeedSource };
 type ReelRanked = RankedFeedCandidate & {
-  plan: ReelPlan;
+  plan: ReelCandidate;
   formatScore: number;
 };
 
@@ -120,7 +135,7 @@ export class ReelsService {
         select: { planId: true },
       });
       for (const event of persistedSeen) seen.add(event.planId);
-      let candidates = await this.prisma.plan.findMany({
+      let candidates: ReelCandidate[] = await this.prisma.plan.findMany({
         where: {
           status: 'ACTIVE',
           showInReels: true,
@@ -130,8 +145,8 @@ export class ReelsService {
           media: { some: { processingStatus: MediaProcessingStatus.READY } },
         },
         orderBy: { reelReadyAt: 'desc' },
-        take: 500,
-        include: reelPlanInclude,
+        take: 250,
+        select: reelCandidateSelect,
       });
 
       // Fallback 1: include author's own ACTIVE reels if no other creators have reels
@@ -144,8 +159,8 @@ export class ReelsService {
             media: { some: { processingStatus: MediaProcessingStatus.READY } },
           },
           orderBy: { createdAt: 'desc' },
-          take: 200,
-          include: reelPlanInclude,
+          take: 150,
+          select: reelCandidateSelect,
         });
       }
 
@@ -158,8 +173,8 @@ export class ReelsService {
             media: { some: {} },
           },
           orderBy: { createdAt: 'desc' },
-          take: 200,
-          include: reelPlanInclude,
+          take: 150,
+          select: reelCandidateSelect,
         });
         candidates = rawFallback.filter((plan) => {
           const hasReadyVideo = plan.media.some(
@@ -327,7 +342,7 @@ export class ReelsService {
   }
 
   private rankCandidates(
-    plans: ReelPlan[],
+    plans: ReelCandidate[],
     user: {
       id: string;
       ville: string | null;
@@ -527,7 +542,7 @@ export class ReelsService {
   }
 
   private async initializeLaunches(
-    plans: ReelPlan[],
+    plans: ReelCandidate[],
     targetSize: number,
   ): Promise<void> {
     const uninitialized = plans.filter((plan) => !plan.reelLaunch);

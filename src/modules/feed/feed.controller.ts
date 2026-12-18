@@ -41,7 +41,16 @@ export class FeedController {
   // Top boosts de la semaine — public (visiteurs non connectés)
   @Public()
   @Get('top')
-  getTopWeekly(@CurrentUser() user?: { clerkId?: string }) {
-    return this.feedService.getTopWeekly(user?.clerkId);
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'limit', required: false, example: 20 })
+  getTopWeekly(
+    @Query('page') page: string | undefined,
+    @Query('limit') limit: string | undefined,
+    @CurrentUser() user?: { clerkId?: string },
+  ) {
+    return this.feedService.getTopWeekly(user?.clerkId, {
+      page: page === undefined ? undefined : Number(page),
+      limit: limit === undefined ? undefined : Number(limit),
+    });
   }
 }

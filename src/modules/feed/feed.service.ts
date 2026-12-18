@@ -18,6 +18,16 @@ const feedPlanInclude = {
 } satisfies Prisma.PlanInclude;
 
 type FeedPlan = Prisma.PlanGetPayload<{ include: typeof feedPlanInclude }>;
+const feedCandidateSelect = {
+  id: true,
+  userId: true,
+  ville: true,
+  createdAt: true,
+  isFeatured: true,
+  categories: { select: { id: true } },
+  _count: { select: { favorites: true, comments: true, boosts: true } },
+} satisfies Prisma.PlanSelect;
+type FeedCandidate = Prisma.PlanGetPayload<{ select: typeof feedCandidateSelect }>;
 type CandidateRef = { id: string; score: number };
 type PageEntry = { id: string; source: FeedSource; score: number };
 
@@ -194,14 +204,14 @@ export class FeedService {
     const hiddenCategories = new Set(user.preferences.map((preference) => preference.categoryId));
     const affinity = new Map(user.affinities.map((item) => [item.categoryId, item.score]));
     const followedUsers = new Set(user.following.map((follow) => follow.followingId));
-    let candidates: FeedPlan[];
+    let candidates: FeedCandidate[];
 
     if (allCached) {
       const ids = [...new Set((cached as CandidateRef[][]).flat().map((candidate) => candidate.id))];
       candidates = ids.length
         ? await this.prisma.plan.findMany({
             where: { id: { in: ids }, status: 'ACTIVE' },
-            include: feedPlanInclude,
+            select: feedCandidateSelect,
           })
         : [];
     } else {
@@ -214,7 +224,7 @@ export class FeedService {
         },
         take: CANDIDATE_LIMIT,
         orderBy: { createdAt: 'desc' },
-        include: feedPlanInclude,
+        select: feedCandidateSelect,
       });
     }
 
@@ -356,8 +366,20 @@ export class FeedService {
     }));
   }
 
-  async getTopWeekly(viewerClerkId?: string) {
-    const cacheKey = 'feed:top_weekly';
+  async getTopWeekly(
+    viewerClerkId?: string,
+    options: { page?: number; limit?: number } = {},
+  ) {
+    const page = options.page ?? 1;
+    const limit = options.limit ?? 20;
+    if (!Number.isInteger(page) || page < 1) {
+      throw new BadRequestException('page doit être un entier positif.');
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
+      throw new BadRequestException(`limit doit être compris entre 1 et ${MAX_LIMIT}.`);
+    }
+
+    const cacheKey = `feed:top_weekly:p${page}:l${limit}`;
     const cached = await this.redis.get(cacheKey);
     if (Array.isArray(cached)) {
       return this.attachViewerState(cached as FeedPlan[], viewerClerkId);
@@ -366,9 +388,10 @@ export class FeedService {
     const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const plans = await this.prisma.plan.findMany({
       where: { status: 'ACTIVE', createdAt: { gte: since7d } },
-      take: 20,
+      skip: (page - 1) * limit,
+      take: limit,
       include: feedPlanInclude,
-      orderBy: { boostsCount: 'desc' },
+      orderBy: [{ boostsCount: 'desc' }, { createdAt: 'desc' }],
     });
     await this.redis.set(cacheKey, plans, 600);
     return this.attachViewerState(plans, viewerClerkId);

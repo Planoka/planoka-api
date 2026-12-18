@@ -31,6 +31,8 @@ import { CreateAdminUserDto } from './dto/create-admin-user.dto';
 import { AssignRoleDto } from './dto/assign-role.dto';
 import { ModeratePlanDto } from './dto/moderate-plan.dto';
 import { UpdateAdminUserDto } from './dto/update-admin-user.dto';
+import { UpdateAdminMeDto } from './dto/update-admin-me.dto';
+import { ChangeAdminPasswordDto } from './dto/change-admin-password.dto';
 import { ReelFormat, Role } from '@prisma/client';
 import { FeedConfigurationService } from '../feed/feed-config.service';
 
@@ -71,6 +73,28 @@ export class AdminController {
   @ApiResponse({ status: 200, description: 'Profil de l’administrateur courant.' })
   async getMe(@CurrentUser() admin: AuthenticatedUser) {
     return this.adminService.getMe(admin.id);
+  }
+
+  @Patch('me')
+  @Roles('ADMIN', 'MODERATOR')
+  @ApiBearerAuth('Clerk JWT')
+  @ApiOperation({ summary: 'Mettre à jour le profil de l’administrateur connecté' })
+  async updateMe(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Body() dto: UpdateAdminMeDto,
+  ) {
+    return this.adminService.updateMe(admin.id, dto);
+  }
+
+  @Patch('me/password')
+  @Roles('ADMIN', 'MODERATOR')
+  @ApiBearerAuth('Clerk JWT')
+  @ApiOperation({ summary: 'Modifier le mot de passe de l’administrateur connecté' })
+  async changePassword(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Body() dto: ChangeAdminPasswordDto,
+  ) {
+    return this.adminService.changePassword(admin.id, dto);
   }
 
   // ─── Gestion des Utilisateurs & Rôles ─────────────────────────
