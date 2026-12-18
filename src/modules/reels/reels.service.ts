@@ -321,6 +321,7 @@ export class ReelsService {
                 durationMs: media.durationMs,
               })),
             title: plan.titre,
+            description: plan.description,
             ville: plan.ville,
             categories: plan.categories,
             author: plan.user,

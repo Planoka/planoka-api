@@ -120,6 +120,20 @@ export class UsersService {
       },
     });
 
+    const planIds = plans.map((p) => p.id);
+    const viewRows = planIds.length
+      ? await this.prisma.userEvent.groupBy({
+          by: ['planId'],
+          where: { planId: { in: planIds }, eventType: 'VIEW' },
+          _count: { id: true },
+        })
+      : [];
+    const viewsByPlan = new Map(viewRows.map((row) => [row.planId, row._count.id]));
+    const enrichedPlans = plans.map((plan) => ({
+      ...plan,
+      viewsCount: viewsByPlan.get(plan.id) ?? 0,
+    }));
+
     return {
       id: user.id,
       nom: user.nom,
@@ -136,7 +150,7 @@ export class UsersService {
       plansCount,
       isFollowing,
       isOwnProfile,
-      plans,
+      plans: enrichedPlans,
     };
   }
 

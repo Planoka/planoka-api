@@ -43,7 +43,7 @@ export class NotificationsService {
    * Envoie un email transactionnel via Resend
    */
   async sendEmail(to: string, subject: string, html: string): Promise<any> {
-    const from = this.configService.get<string>('MAIL_FROM') || 'Planoka <noreply@planoka.com>';
+    const from = this.configService.get<string>('MAIL_FROM') || 'Planoka <noreply@planoka.app>';
 
     if (this.resend) {
       try {
@@ -117,6 +117,58 @@ export class NotificationsService {
     }
   }
 
+  private localizeNotification(
+    input: {
+      type: InAppNotification['type'];
+      title: string;
+      message: string;
+      actorName?: string;
+    },
+    lang: 'fr' | 'en',
+  ): { title: string; message: string } {
+    if (lang === 'fr') {
+      return { title: input.title, message: input.message };
+    }
+    const actor = input.actorName || 'Someone';
+    if (input.type === 'follow') {
+      return {
+        title: 'New follower',
+        message: `${actor} started following you`,
+      };
+    }
+    if (input.type === 'boost') {
+      return {
+        title: 'New boost',
+        message: `${actor} boosted your plan`,
+      };
+    }
+    if (input.type === 'comment') {
+      return {
+        title: 'New comment',
+        message: `${actor} commented on your plan`,
+      };
+    }
+    if (input.title === 'Plan approuvé') {
+      return {
+        title: 'Plan approved',
+        message: input.message.replace(/^Votre plan « (.+?) » est maintenant en ligne !$/, 'Your plan "$1" is now live!'),
+      };
+    }
+    if (input.title === 'Plan non retenu') {
+      return {
+        title: 'Plan rejected',
+        message: input.message.replace(/^Votre plan « (.+?) » n’a pas été validé par la modération\.$/, 'Your plan "$1" was not approved by moderation.'),
+      };
+    }
+    if (input.title === 'Plan À la une') {
+      return {
+        title: 'Featured plan',
+        message: input.message.replace(/^Votre plan « (.+?) » a été mis en avant !$/, 'Your plan "$1" has been featured!'),
+      };
+    }
+    return { title: input.title, message: input.message };
+  }
+
   async createInAppNotification(input: {
     userId: string;
     type: InAppNotification['type'];
@@ -131,12 +183,18 @@ export class NotificationsService {
       return null;
     }
 
+    const recipient = await this.prisma.user
+      .findUnique({ where: { id: input.userId }, select: { langue: true } })
+      .catch(() => null);
+    const lang: 'fr' | 'en' = recipient?.langue === 'EN' ? 'en' : 'fr';
+    const localized = this.localizeNotification(input, lang);
+
     const entry: InAppNotification = {
       id: randomUUID(),
       userId: input.userId,
       type: input.type,
-      title: input.title,
-      message: input.message,
+      title: localized.title,
+      message: localized.message,
       planId: input.planId,
       actorId: input.actorId,
       actorName: input.actorName,
@@ -146,7 +204,7 @@ export class NotificationsService {
     };
 
     await this.redis.pushUserNotification(input.userId, entry);
-    void this.sendWebPushToUser(input.userId, entry);
+    void this.sendWebPushToUser(input.userId, entry, lang);
     return entry;
   }
 
@@ -185,13 +243,17 @@ export class NotificationsService {
     return { success: true };
   }
 
-  private async sendWebPushToUser(userId: string, entry: InAppNotification): Promise<void> {
+  private async sendWebPushToUser(
+    userId: string,
+    entry: InAppNotification,
+    lang: 'fr' | 'en' = 'fr',
+  ): Promise<void> {
     const vapid = this.getVapidConfig();
     if (!vapid) return;
     const subscriptions = await this.redis.getWebPushSubscriptions(userId);
     if (subscriptions.length === 0) return;
 
-    const url = entry.planId ? `/fr/plans/${entry.planId}` : '/fr/notifications';
+    const url = entry.planId ? `/${lang}/plans/${entry.planId}` : `/${lang}/notifications`;
     const payload = {
       title: entry.title || 'Planoka',
       body: entry.message,
