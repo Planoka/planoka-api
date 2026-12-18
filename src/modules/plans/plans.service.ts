@@ -236,31 +236,33 @@ export class PlansService {
     const hasGpsCoordinates = hasLatitude && hasLongitude;
     const cityLocation = hasGpsCoordinates ? null : this.cityCoordinates(dto.ville);
 
-    const plan = await this.prisma.plan.create({
-      data: {
-        titre: dto.titre,
-        description: dto.description,
-        ville: dto.ville,
-        budget: dto.budget?.trim() || null,
-        whatsapp: dto.whatsapp?.trim() || null,
-        latitude: dto.latitude ?? cityLocation?.lat ?? null,
-        longitude: dto.longitude ?? cityLocation?.lng ?? null,
-        locationSource: hasGpsCoordinates ? LocationSource.GPS : LocationSource.CITY,
-        status: 'ACTIVE',
-        showInReels: dto.showInReels ?? true,
-        ...eligibility,
-        userId: user.id,
-        media: { create: media },
-        categories: {
-          connect: dto.categoryIds.map(id => ({ id })),
+    const plan = await this.prisma.$transaction((tx) =>
+      tx.plan.create({
+        data: {
+          titre: dto.titre,
+          description: dto.description,
+          ville: dto.ville,
+          budget: dto.budget?.trim() || null,
+          whatsapp: dto.whatsapp?.trim() || null,
+          latitude: dto.latitude ?? cityLocation?.lat ?? null,
+          longitude: dto.longitude ?? cityLocation?.lng ?? null,
+          locationSource: hasGpsCoordinates ? LocationSource.GPS : LocationSource.CITY,
+          status: 'ACTIVE',
+          showInReels: dto.showInReels ?? true,
+          ...eligibility,
+          userId: user.id,
+          media: { create: media },
+          categories: {
+            connect: dto.categoryIds.map((id) => ({ id })),
+          },
         },
-      },
-      include: {
-        media: { orderBy: { position: 'asc' } },
-        categories: true,
-        user: { select: { id: true, nom: true, avatarUrl: true } },
-      },
-    });
+        include: {
+          media: { orderBy: { position: 'asc' } },
+          categories: true,
+          user: { select: { id: true, nom: true, avatarUrl: true } },
+        },
+      }),
+    );
     await Promise.all([
       this.redis.bumpFeedRevision(),
       this.redis.recordUserActivity(user.id),
