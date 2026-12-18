@@ -161,6 +161,8 @@ model Plan {
   titre         String     @db.VarChar(120)
   description   String
   ville         String     @db.VarChar(80)
+  budget        String?    @db.VarChar(80)
+  whatsapp      String?    @db.VarChar(32)
   latitude      Float?
   longitude     Float?
   locationSource LocationSource @default(CITY) @map("location_source")

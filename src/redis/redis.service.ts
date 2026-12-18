@@ -419,6 +419,57 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async saveWebPushSubscription(
+    userId: string,
+    subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+  ): Promise<void> {
+    if (!this.client || !userId || !subscription.endpoint) return;
+    const key = `push:web:user:${userId}`;
+    try {
+      await this.client.hset(key, subscription.endpoint, JSON.stringify(subscription));
+      await this.client.expire(key, 90 * 86400);
+    } catch (error) {
+      this.logOperationFailure('enregistrement abonnement web push', error);
+    }
+  }
+
+  async getWebPushSubscriptions(
+    userId: string,
+  ): Promise<Array<{ endpoint: string; keys: { p256dh: string; auth: string } }>> {
+    if (!this.client || !userId) return [];
+    const key = `push:web:user:${userId}`;
+    try {
+      const map = await this.client.hgetall(key);
+      return Object.values(map).flatMap((raw) => {
+        try {
+          const parsed = JSON.parse(raw) as {
+            endpoint?: string;
+            keys?: { p256dh?: string; auth?: string };
+          };
+          if (parsed?.endpoint && parsed.keys?.p256dh && parsed.keys?.auth) {
+            return [{ endpoint: parsed.endpoint, keys: { p256dh: parsed.keys.p256dh, auth: parsed.keys.auth } }];
+          }
+          return [];
+        } catch {
+          return [];
+        }
+      });
+    } catch (error) {
+      this.logOperationFailure('lecture abonnements web push', error);
+      return [];
+    }
+  }
+
+  async removeWebPushSubscription(userId: string, endpoint: string): Promise<void> {
+    if (!this.client || !userId || !endpoint) return;
+    const key = `push:web:user:${userId}`;
+    try {
+      await this.client.hdel(key, endpoint);
+    } catch (error) {
+      this.logOperationFailure('suppression abonnement web push', error);
+    }
+  }
+
   private logOperationFailure(operation: string, error: unknown): void {
     const message = error instanceof Error ? error.message : String(error);
     this.logger.warn(

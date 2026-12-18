@@ -389,7 +389,8 @@ export class ReelsService {
           0.2 * shares +
           0.1 * favorites +
           0.1 * clicks -
-          0.2 * earlySkipRate;
+          0.2 * earlySkipRate +
+          (plan.isFeatured ? 0.4 : 0);
         const ageDays = Math.max(
           0,
           (Date.now() -

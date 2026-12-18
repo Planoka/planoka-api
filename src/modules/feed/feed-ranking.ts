@@ -9,6 +9,7 @@ export interface RankedFeedCandidate {
   boostsCount: number;
   sharesCount: number;
   _count: { favorites: number; comments: number; boosts: number };
+  isFeatured?: boolean;
   score: number;
   source: FeedSource;
 }

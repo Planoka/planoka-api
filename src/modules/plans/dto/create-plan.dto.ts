@@ -9,6 +9,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -30,6 +31,19 @@ export class CreatePlanDto {
   @IsNotEmpty()
   @MaxLength(80)
   ville!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  budget?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  @Matches(/^[+\d\s()-]{6,32}$/, {
+    message: 'Numéro WhatsApp invalide.',
+  })
+  whatsapp?: string;
 
   @IsOptional()
   @IsNumber()

@@ -239,6 +239,8 @@ export class PlansService {
         titre: dto.titre,
         description: dto.description,
         ville: dto.ville,
+        budget: dto.budget?.trim() || null,
+        whatsapp: dto.whatsapp?.trim() || null,
         latitude: dto.latitude ?? cityLocation?.lat ?? null,
         longitude: dto.longitude ?? cityLocation?.lng ?? null,
         locationSource: hasGpsCoordinates ? LocationSource.GPS : LocationSource.CITY,
@@ -335,6 +337,8 @@ export class PlansService {
       ...(dto.titre !== undefined ? { titre: dto.titre } : {}),
       ...(dto.description !== undefined ? { description: dto.description } : {}),
       ...(dto.ville !== undefined ? { ville: dto.ville } : {}),
+      ...(dto.budget !== undefined ? { budget: dto.budget?.trim() || null } : {}),
+      ...(dto.whatsapp !== undefined ? { whatsapp: dto.whatsapp?.trim() || null } : {}),
       ...(hasLatitude && hasLongitude
         ? {
             latitude: dto.latitude,

@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { Resend } from 'resend';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
+import { sendWebPushMessage, type VapidConfig } from './web-push.util';
+import type { WebPushSubscriptionDto } from './dto/web-push-subscription.dto';
 
 export interface InAppNotification {
   id: string;
@@ -144,7 +146,75 @@ export class NotificationsService {
     };
 
     await this.redis.pushUserNotification(input.userId, entry);
+    void this.sendWebPushToUser(input.userId, entry);
     return entry;
+  }
+
+  getVapidPublicKey(): { publicKey: string | null; enabled: boolean } {
+    const publicKey = this.configService.get<string>('VAPID_PUBLIC_KEY')?.trim() || null;
+    const privateKey = this.configService.get<string>('VAPID_PRIVATE_KEY')?.trim() || null;
+    return {
+      publicKey,
+      enabled: Boolean(publicKey && privateKey),
+    };
+  }
+
+  private getVapidConfig(): VapidConfig | null {
+    const publicKey = this.configService.get<string>('VAPID_PUBLIC_KEY')?.trim();
+    const privateKey = this.configService.get<string>('VAPID_PRIVATE_KEY')?.trim();
+    if (!publicKey || !privateKey) return null;
+    const subject =
+      this.configService.get<string>('VAPID_SUBJECT')?.trim() || 'mailto:notifications@planoka.cm';
+    return { publicKey, privateKey, subject };
+  }
+
+  async subscribeWebPush(clerkId: string, dto: WebPushSubscriptionDto) {
+    const user = await this.prisma.findUserByIdOrClerkId(clerkId);
+    if (!user) throw new NotFoundException('Utilisateur introuvable');
+    await this.redis.saveWebPushSubscription(user.id, {
+      endpoint: dto.endpoint,
+      keys: { p256dh: dto.keys.p256dh, auth: dto.keys.auth },
+    });
+    return { success: true };
+  }
+
+  async unsubscribeWebPush(clerkId: string, endpoint: string) {
+    const user = await this.prisma.findUserByIdOrClerkId(clerkId);
+    if (!user) throw new NotFoundException('Utilisateur introuvable');
+    await this.redis.removeWebPushSubscription(user.id, endpoint);
+    return { success: true };
+  }
+
+  private async sendWebPushToUser(userId: string, entry: InAppNotification): Promise<void> {
+    const vapid = this.getVapidConfig();
+    if (!vapid) return;
+    const subscriptions = await this.redis.getWebPushSubscriptions(userId);
+    if (subscriptions.length === 0) return;
+
+    const url = entry.planId ? `/fr/plans/${entry.planId}` : '/fr/notifications';
+    const payload = {
+      title: entry.title || 'Planoka',
+      body: entry.message,
+      url,
+      tag: `planoka-${entry.type}-${entry.planId || entry.id}`,
+      type: entry.type,
+      notificationId: entry.id,
+    };
+
+    await Promise.allSettled(
+      subscriptions.map(async (sub) => {
+        try {
+          const result = await sendWebPushMessage(sub, payload, vapid);
+          if (result.expired) {
+            await this.redis.removeWebPushSubscription(userId, sub.endpoint);
+          }
+        } catch (error) {
+          this.logger.warn(
+            `Échec envoi Web Push: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }),
+    );
   }
 
   async getUserNotifications(clerkId: string, page = 1, limit = 20) {

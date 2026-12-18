@@ -115,7 +115,28 @@ export class FeedService {
         settings.feed,
         `${user.id}:${sessionId}`,
       );
-      sessionEntries = selected.map(({ id, source, score }) => ({ id, source, score }));
+      // Intercaler périodiquement les plans boostés par l'admin (À la une), même hors intérêts de l'utilisateur
+      const featuredCandidates = [
+        ...pools[FeedSource.DISCOVERY],
+        ...pools[FeedSource.INTEREST],
+        ...pools[FeedSource.FOLLOWING],
+      ].filter((item) => item.isFeatured);
+      const uniqueFeatured = Array.from(
+        new Map(featuredCandidates.map((item) => [item.id, item])).values(),
+      );
+      const selectedWithFeatured = [...selected];
+      for (const [fIdx, featured] of uniqueFeatured.entries()) {
+        const alreadyInTop = selectedWithFeatured.some(
+          (entry, idx) => entry.id === featured.id && idx < (fIdx + 1) * 6,
+        );
+        if (!alreadyInTop) {
+          const existingIdx = selectedWithFeatured.findIndex((e) => e.id === featured.id);
+          if (existingIdx >= 0) selectedWithFeatured.splice(existingIdx, 1);
+          const targetSlot = Math.min(2 + fIdx * 6, selectedWithFeatured.length);
+          selectedWithFeatured.splice(targetSlot, 0, featured);
+        }
+      }
+      sessionEntries = selectedWithFeatured.map(({ id, source, score }) => ({ id, source, score }));
       await this.redis.set(sessionKey, sessionEntries, SESSION_TTL_SECONDS);
     }
     const entries = sessionEntries.slice((page - 1) * limit, page * limit);
@@ -216,16 +237,33 @@ export class FeedService {
         : [];
     } else {
       const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-      candidates = await this.prisma.plan.findMany({
-        where: {
-          status: 'ACTIVE',
-          createdAt: { gte: since },
-          userId: { not: user.id },
-        },
-        take: CANDIDATE_LIMIT,
-        orderBy: { createdAt: 'desc' },
-        select: feedCandidateSelect,
-      });
+      const [recentCandidates, featuredPlans] = await Promise.all([
+        this.prisma.plan.findMany({
+          where: {
+            status: 'ACTIVE',
+            createdAt: { gte: since },
+            userId: { not: user.id },
+          },
+          take: CANDIDATE_LIMIT,
+          orderBy: { createdAt: 'desc' },
+          select: feedCandidateSelect,
+        }),
+        this.prisma.plan.findMany({
+          where: {
+            status: 'ACTIVE',
+            isFeatured: true,
+            userId: { not: user.id },
+          },
+          take: 30,
+          orderBy: { updatedAt: 'desc' },
+          select: feedCandidateSelect,
+        }),
+      ]);
+      const mergedMap = new Map<string, FeedCandidate>();
+      for (const p of [...featuredPlans, ...recentCandidates]) {
+        if (!mergedMap.has(p.id)) mergedMap.set(p.id, p);
+      }
+      candidates = Array.from(mergedMap.values());
     }
 
     const pools: Record<FeedSource, RankedFeedCandidate[]> = {
@@ -270,7 +308,7 @@ export class FeedService {
         score: 0,
         source: FeedSource.DISCOVERY,
       };
-      const score = scoreFeedCandidate(base, {
+      const baseScore = scoreFeedCandidate(base, {
         now,
         seed: `${user.id}:${plan.id}`,
         halfLifeHours: settings.feed.freshnessHalfLifeHours,
@@ -280,6 +318,7 @@ export class FeedService {
         affinity: categoryIds.reduce((total, id) => total + (affinity.get(id) ?? 0), 0),
         sameCity,
       });
+      const score = plan.isFeatured ? baseScore + 2.5 : baseScore;
       const ranked = { ...base, score };
 
       if (explicitInterests.size === 0 && !isFollowed) {
