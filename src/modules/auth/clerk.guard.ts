@@ -35,16 +35,22 @@ export class ClerkGuard implements CanActivate {
       throw new UnauthorizedException('Non autorisé : Token manquant');
     }
 
-    const jwtSecret = this.configService.get<string>('JWT_SECRET');
-    if (jwtSecret) {
-      let payload: { sub?: string; id?: string } | null = null;
+    const adminSecret =
+      this.configService.get<string>('ADMIN_JWT_SECRET') ||
+      this.configService.get<string>('JWT_SECRET');
+    if (adminSecret) {
+      let payload: { sub?: string; id?: string; type?: string; aud?: string } | null = null;
       try {
-        payload = await this.jwtService.verifyAsync(token, { secret: jwtSecret });
+        payload = await this.jwtService.verifyAsync(token, {
+          secret: adminSecret,
+          audience: 'planoka-admin',
+          issuer: 'planoka-api',
+        });
       } catch {
         payload = null;
       }
 
-      if (payload && (payload.sub || payload.id)) {
+      if (payload && payload.type === 'admin_session' && (payload.sub || payload.id)) {
         const userId = payload.sub || payload.id;
         const dbUser = await this.prisma.user.findUnique({
           where: { id: userId },
@@ -77,9 +83,14 @@ export class ClerkGuard implements CanActivate {
 
     const clerkSecretKey = this.configService.get<string>('CLERK_SECRET_KEY');
     if (clerkSecretKey) {
+      const authorizedParties = (this.configService.get<string>('CLERK_AUTHORIZED_PARTIES') ?? '')
+        .split(',')
+        .map((v) => v.trim())
+        .filter(Boolean);
       try {
         const payload = await verifyToken(token, {
           secretKey: clerkSecretKey,
+          ...(authorizedParties.length > 0 ? { authorizedParties } : {}),
         });
 
         request.user = { clerkId: payload.sub };

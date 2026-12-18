@@ -61,6 +61,8 @@ async function bootstrap() {
   // rawBody: true est obligatoire pour vérifier la signature du webhook Clerk (Svix)
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
   app.set('trust proxy', 1);
+  app.useBodyParser('json', { limit: '1mb' });
+  app.useBodyParser('urlencoded', { limit: '1mb', extended: true });
 
   // Sécurité HTTP
   app.use(helmet());

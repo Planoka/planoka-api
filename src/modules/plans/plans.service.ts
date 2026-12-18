@@ -6,6 +6,7 @@ import { CreatePlanDto } from './dto/create-plan.dto';
 import { UpdatePlanDto } from './dto/update-plan.dto';
 import { assertExclusiveMedia, computeReelFormat } from './reel-format';
 import { FeedConfigurationService } from '../feed/feed-config.service';
+import { MediaService } from '../media/media.service';
 
 @Injectable()
 export class PlansService {
@@ -13,6 +14,7 @@ export class PlansService {
     private prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly configuration: FeedConfigurationService,
+    private readonly mediaService: MediaService,
   ) {}
 
   private normalizeMedia(media: CreatePlanDto['media'] = []) {
@@ -116,8 +118,8 @@ export class PlansService {
     if (!Number.isSafeInteger(page) || page < 1 || page > 10_000) {
       throw new BadRequestException('page doit être compris entre 1 et 10000.');
     }
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-      throw new BadRequestException('limit doit être compris entre 1 et 100.');
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+      throw new BadRequestException('limit doit être compris entre 1 et 50.');
     }
     if (query.search && query.search.length > 100) {
       throw new BadRequestException('La recherche ne peut pas dépasser 100 caractères.');
@@ -210,6 +212,19 @@ export class PlansService {
     }
 
     const media = this.normalizeMedia(dto.media);
+    if (process.env.CLOUDINARY_API_KEY) {
+      await Promise.all(
+        media
+          .filter((item) => Boolean(item.publicId))
+          .map((item) =>
+            this.mediaService.verifyUploadedResource(
+              item.publicId as string,
+              user.id,
+              item.type,
+            ),
+          ),
+      );
+    }
     const config = await this.configuration.getConfiguration();
     const eligibility = computeReelFormat(media, new Date(), {
       minPhotos: config.settings.minPhotos,
@@ -265,7 +280,7 @@ export class PlansService {
       const viewer = clerkId
         ? await this.prisma.findUserByIdOrClerkId(clerkId)
         : null;
-      if (!viewer || (plan.userId !== viewer.id && viewer.role !== 'ADMIN')) {
+      if (!viewer || (plan.userId !== viewer.id && viewer.role !== 'ADMIN' && viewer.role !== 'MODERATOR')) {
         throw new NotFoundException('Plan introuvable');
       }
     }

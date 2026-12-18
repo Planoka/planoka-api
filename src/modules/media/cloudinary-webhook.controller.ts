@@ -78,6 +78,14 @@ export class CloudinaryWebhookController {
       return { received: true, ignored: true };
     }
 
+    const dedupCount = await this.redis.incrementWithTtl(
+      `webhook:cloudinary:${payload.public_id}:${timestamp}`,
+      86400,
+    );
+    if (dedupCount !== null && dedupCount > 1) {
+      return { received: true, duplicate: true };
+    }
+
     const media = await this.prisma.planMedia.findFirst({
       where: { publicId: payload.public_id, type: PlanMediaType.VIDEO },
       include: {

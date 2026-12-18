@@ -65,6 +65,7 @@ export class AdminController {
   }
 
   @Get('me')
+  @Roles('ADMIN', 'MODERATOR')
   @ApiBearerAuth('Clerk JWT')
   @ApiOperation({ summary: 'Récupérer le profil de l’administrateur connecté' })
   @ApiResponse({ status: 200, description: 'Profil de l’administrateur courant.' })
@@ -166,6 +167,7 @@ export class AdminController {
 
   // ─── Signalements ──────────────────────────────────────────────
   @Get('reports')
+  @Roles('ADMIN', 'MODERATOR')
   @ApiBearerAuth('Clerk JWT')
   @ApiOperation({ summary: 'Liste de tous les signalements' })
   getReports() {
@@ -173,6 +175,7 @@ export class AdminController {
   }
 
   @Patch('reports/:id')
+  @Roles('ADMIN', 'MODERATOR')
   @ApiBearerAuth('Clerk JWT')
   @ApiOperation({ summary: 'Traiter un signalement (résoudre, écarter, ou rejeter le plan)' })
   updateReport(
@@ -240,6 +243,7 @@ export class AdminController {
 
   // ─── Modération des plans ──────────────────────────────────────
   @Get('plans')
+  @Roles('ADMIN', 'MODERATOR')
   @ApiBearerAuth('Clerk JWT')
   @ApiOperation({ summary: 'Liste des plans pour modération' })
   getPlans(
@@ -303,6 +307,7 @@ export class AdminController {
   }
 
   @Patch('plans/:id')
+  @Roles('ADMIN', 'MODERATOR')
   @ApiBearerAuth('Clerk JWT')
   @ApiOperation({ summary: 'Modérer un plan (statut ou mise en avant)' })
   updatePlan(
@@ -327,5 +332,12 @@ export class AdminController {
       adminEmail: admin?.email,
     });
     return { success: true, revision, message: 'Cache du feed invalidé' };
+  }
+
+  @Delete('events/cleanup')
+  @ApiBearerAuth('Clerk JWT')
+  @ApiOperation({ summary: 'Purger les événements utilisateur de plus de 90 jours' })
+  cleanupOldEvents(@CurrentUser() admin: AuthenticatedUser) {
+    return this.adminService.cleanupOldEvents(90, admin);
   }
 }

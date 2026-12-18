@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Patch } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Patch, Delete } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Public } from '../auth/roles.decorator';
@@ -24,6 +24,11 @@ export class UsersController {
     @Body() dto: UpdateUserDto,
   ) {
     return this.usersService.updateProfile(user.clerkId, dto);
+  }
+
+  @Delete('me')
+  deleteMyAccount(@CurrentUser() user: { clerkId: string }) {
+    return this.usersService.deleteMyAccount(user.clerkId);
   }
 
   // L'ordre est important : 'me/favorites' doit être AVANT ':id'

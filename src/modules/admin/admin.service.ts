@@ -84,7 +84,13 @@ export class AdminService {
       type: 'admin_session',
     };
 
-    const accessToken = await this.jwtService.signAsync(payload);
+    const adminSecret = process.env.ADMIN_JWT_SECRET || process.env.JWT_SECRET;
+    const accessToken = await this.jwtService.signAsync(payload, {
+      ...(adminSecret ? { secret: adminSecret } : {}),
+      audience: 'planoka-admin',
+      issuer: 'planoka-api',
+      expiresIn: '4h',
+    });
 
     this.logger.log(`Connexion réussie de l'administrateur : ${user.email} (id: ${user.id})`);
 
@@ -840,5 +846,21 @@ export class AdminService {
         count: entry._count.id,
       })),
     };
+  }
+
+  async cleanupOldEvents(retentionDays = 90, admin?: { id?: string; email?: string }) {
+    const safeDays = Math.min(Math.max(retentionDays, 30), 365);
+    const cutoff = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000);
+    const result = await this.prisma.userEvent.deleteMany({
+      where: { createdAt: { lt: cutoff } },
+    });
+    await this.recordAuditLog({
+      action: 'EVENTS_RETENTION_CLEANUP',
+      targetType: 'USER_EVENT',
+      details: `deleted=${result.count}; retentionDays=${safeDays}`,
+      adminId: admin?.id,
+      adminEmail: admin?.email,
+    });
+    return { success: true, deletedCount: result.count, retentionDays: safeDays };
   }
 }

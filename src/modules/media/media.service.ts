@@ -80,8 +80,18 @@ export class MediaService {
 
     const timestamp = Math.floor(Date.now() / 1000);
     const folder = `planoka/${ownerId}`;
+    const allowedFormats =
+      resourceType === 'video'
+        ? 'mp4,mov,webm'
+        : 'jpg,jpeg,png,webp,avif,gif';
+    const context = `ownerId=${ownerId}`;
     const signature = cloudinary.utils.api_sign_request(
-      { folder, timestamp },
+      {
+        allowed_formats: allowedFormats,
+        context,
+        folder,
+        timestamp,
+      },
       config.api_secret,
     );
 
@@ -92,7 +102,47 @@ export class MediaService {
       cloudName: config.cloud_name,
       folder,
       resourceType,
+      allowedFormats,
+      context,
     };
+  }
+
+  async verifyUploadedResource(
+    publicId: string,
+    ownerId: string,
+    expectedType: 'IMAGE' | 'VIDEO',
+  ): Promise<void> {
+    if (!/^[\w-]{1,128}$/.test(ownerId)) {
+      throw new BadRequestException('Identifiant utilisateur invalide');
+    }
+    const ownerPrefix = `planoka/${ownerId}/`;
+    if (!publicId || !publicId.startsWith(ownerPrefix) || publicId.includes('..')) {
+      throw new ForbiddenException('Média non autorisé pour cet utilisateur');
+    }
+
+    const resourceType = expectedType === 'VIDEO' ? 'video' : 'image';
+    const allowedFormats =
+      expectedType === 'VIDEO'
+        ? new Set(['mp4', 'mov', 'webm'])
+        : new Set(['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif']);
+    const maxBytes = expectedType === 'VIDEO' ? 100 * 1024 * 1024 : 10 * 1024 * 1024;
+
+    const resource = (await cloudinary.api.resource(publicId, {
+      resource_type: resourceType,
+    }).catch(() => null)) as { format?: string; bytes?: number; duration?: number } | null;
+
+    if (!resource) {
+      throw new BadRequestException('Média introuvable ou type invalide sur Cloudinary');
+    }
+    if (resource.format && !allowedFormats.has(resource.format.toLowerCase())) {
+      throw new BadRequestException(`Format média non autorisé (${resource.format})`);
+    }
+    if (typeof resource.bytes === 'number' && resource.bytes > maxBytes) {
+      throw new BadRequestException('Fichier média trop volumineux');
+    }
+    if (expectedType === 'VIDEO' && typeof resource.duration === 'number' && resource.duration > 180) {
+      throw new BadRequestException('Durée vidéo maximale dépassée (180s)');
+    }
   }
 
   async deleteMedia(publicIds: string[], ownerId: string) {

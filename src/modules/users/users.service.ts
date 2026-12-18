@@ -67,7 +67,6 @@ export class UsersService {
         id: true,
         nom: true,
         avatarUrl: true,
-        role: true,
         ville: true,
         createdAt: true,
         _count: {
@@ -84,12 +83,20 @@ export class UsersService {
 
     let isFollowing = false;
     let isOwnProfile = false;
+    let plansCount = user._count.plans;
 
     if (viewerClerkId) {
       const viewer = await this.prisma.findUserByIdOrClerkId(viewerClerkId);
       if (viewer) {
         isOwnProfile = viewer.id === userId;
-        if (!isOwnProfile) {
+        if (isOwnProfile) {
+          plansCount = await this.prisma.plan.count({
+            where: {
+              userId: user.id,
+              status: { in: ['ACTIVE', 'PENDING', 'REJECTED'] },
+            },
+          });
+        } else {
           const follow = await this.prisma.follow.findUnique({
             where: { followerId_followingId: { followerId: viewer.id, followingId: userId } },
           });
@@ -99,10 +106,19 @@ export class UsersService {
     }
 
     return {
-      ...user,
+      id: user.id,
+      nom: user.nom,
+      avatarUrl: user.avatarUrl,
+      ville: user.ville,
+      createdAt: user.createdAt,
+      _count: {
+        plans: plansCount,
+        followers: user._count.followers,
+        following: user._count.following,
+      },
       followersCount: user._count.followers,
       followingCount: user._count.following,
-      plansCount: user._count.plans,
+      plansCount,
       isFollowing,
       isOwnProfile,
     };
@@ -201,5 +217,31 @@ export class UsersService {
       await this.redis.bumpFeedRevision();
       return { following: true, message: 'Abonné avec succès' };
     }
+  }
+
+  async deleteMyAccount(clerkId: string) {
+    const user = await this.prisma.findUserByIdOrClerkId(clerkId);
+    if (!user) throw new NotFoundException('Utilisateur introuvable');
+
+    await this.prisma.$transaction([
+      this.prisma.userEvent.deleteMany({ where: { userId: user.id } }),
+      this.prisma.report.deleteMany({ where: { userId: user.id } }),
+      this.prisma.favorite.deleteMany({ where: { userId: user.id } }),
+      this.prisma.boost.deleteMany({ where: { userId: user.id } }),
+      this.prisma.comment.deleteMany({ where: { userId: user.id } }),
+      this.prisma.follow.deleteMany({
+        where: { OR: [{ followerId: user.id }, { followingId: user.id }] },
+      }),
+      this.prisma.userCategoryPreference.deleteMany({ where: { userId: user.id } }),
+      this.prisma.plan.deleteMany({ where: { userId: user.id } }),
+      this.prisma.user.delete({ where: { id: user.id } }),
+    ]);
+
+    await Promise.all([
+      this.redis.del(`notifications:user:${user.id}`),
+      this.redis.bumpFeedRevision(),
+    ]);
+
+    return { success: true, message: 'Compte et données personnelles supprimés' };
   }
 }

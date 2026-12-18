@@ -10,6 +10,7 @@ import {
 import { Request } from 'express';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../redis/redis.service';
 import { Public } from '../auth/roles.decorator';
 
 /**
@@ -68,7 +69,10 @@ function verifySvixSignature(
 export class WebhooksController {
   private readonly logger = new Logger(WebhooksController.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private readonly redis: RedisService,
+  ) {}
 
   @Post()
   async handleClerkWebhook(
@@ -90,6 +94,11 @@ export class WebhooksController {
 
     // 1. Vérifier la signature (comparaison binaire)
     verifySvixSignature(rawBody, svixId, svixTimestamp, svixSignature, secret);
+
+    const dedupCount = await this.redis.incrementWithTtl(`webhook:clerk:${svixId}`, 86400);
+    if (dedupCount !== null && dedupCount > 1) {
+      return { received: true, duplicate: true };
+    }
 
     // 2. Parser l'événement
     const event = JSON.parse(rawBody.toString('utf8'));

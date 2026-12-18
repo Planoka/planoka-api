@@ -25,6 +25,12 @@ export class ResponseInterceptor<T>
     context: ExecutionContext,
     next: CallHandler,
   ): Observable<ApiResponse<T>> {
+    const http = context.switchToHttp();
+    const request = http.getRequest<{ headers?: { authorization?: string } }>();
+    const response = http.getResponse<{ setHeader?: (name: string, val: string) => void }>();
+    if (request?.headers?.authorization && typeof response?.setHeader === 'function') {
+      response.setHeader('Cache-Control', 'private, no-store');
+    }
     return next.handle().pipe(
       map((data) => ({
         success: true,

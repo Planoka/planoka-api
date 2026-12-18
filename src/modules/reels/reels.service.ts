@@ -149,9 +149,9 @@ export class ReelsService {
         });
       }
 
-      // Fallback 2: include any ACTIVE plans with media if no plans have reelFormat set yet
+      // Fallback 2: include any ACTIVE plans with >= 2 photos or a ready video if reelFormat was not set yet
       if (candidates.length === 0) {
-        candidates = await this.prisma.plan.findMany({
+        const rawFallback = await this.prisma.plan.findMany({
           where: {
             status: 'ACTIVE',
             showInReels: true,
@@ -160,6 +160,17 @@ export class ReelsService {
           orderBy: { createdAt: 'desc' },
           take: 200,
           include: reelPlanInclude,
+        });
+        candidates = rawFallback.filter((plan) => {
+          const hasReadyVideo = plan.media.some(
+            (m) =>
+              m.type === 'VIDEO' &&
+              m.processingStatus === MediaProcessingStatus.READY,
+          );
+          const photoCount = plan.media.filter(
+            (m) => m.type === 'PHOTO',
+          ).length;
+          return hasReadyVideo || photoCount >= 2;
         });
       }
 
