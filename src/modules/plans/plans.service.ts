@@ -113,8 +113,10 @@ export class PlansService {
     search?: string;
     viewerClerkId?: string;
   }) {
-    const page = query.page === undefined ? 1 : Number(query.page);
-    const limit = query.limit === undefined ? 20 : Number(query.limit);
+    const page =
+      query.page === undefined || Number.isNaN(query.page) ? 1 : Number(query.page);
+    const limit =
+      query.limit === undefined || Number.isNaN(query.limit) ? 20 : Number(query.limit);
     if (!Number.isSafeInteger(page) || page < 1 || page > 10_000) {
       throw new BadRequestException('page doit être compris entre 1 et 10000.');
     }
@@ -244,7 +246,7 @@ export class PlansService {
         latitude: dto.latitude ?? cityLocation?.lat ?? null,
         longitude: dto.longitude ?? cityLocation?.lng ?? null,
         locationSource: hasGpsCoordinates ? LocationSource.GPS : LocationSource.CITY,
-        status: 'PENDING',
+        status: 'ACTIVE',
         showInReels: dto.showInReels ?? true,
         ...eligibility,
         userId: user.id,

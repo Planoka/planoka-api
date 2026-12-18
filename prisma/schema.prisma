@@ -175,7 +175,7 @@ model Plan {
   boostsCount   Int        @default(0) @map("boosts_count")
   commentsCount Int        @default(0) @map("comments_count")
   sharesCount   Int        @default(0) @map("shares_count")
-  status        PlanStatus @default(PENDING)
+  status        PlanStatus @default(ACTIVE)
   isFeatured    Boolean    @default(false) @map("is_featured")
   createdAt     DateTime   @default(now()) @map("created_at")
   updatedAt     DateTime   @updatedAt @map("updated_at")

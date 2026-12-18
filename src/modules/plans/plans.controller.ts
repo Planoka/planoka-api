@@ -23,8 +23,8 @@ export class PlansController {
   @ApiQuery({ name: 'boostedBy', required: false, description: 'Filter plans boosted by this user id' })
   @ApiQuery({ name: 'search', required: false })
   findAll(
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
     @Query('categoryId') categoryId?: string,
     @Query('ville') ville?: string,
     @Query('userId') userId?: string,
@@ -34,8 +34,8 @@ export class PlansController {
     @CurrentUser() user?: { clerkId?: string },
   ) {
     return this.plansService.findAll({
-      page,
-      limit,
+      page: page === undefined || page === '' ? undefined : Number(page),
+      limit: limit === undefined || limit === '' ? undefined : Number(limit),
       categoryId,
       ville,
       userId,
