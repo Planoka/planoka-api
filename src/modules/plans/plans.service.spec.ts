@@ -17,6 +17,9 @@ describe('PlansService', () => {
     favorite: {
       findMany: jest.fn().mockResolvedValue([]),
     },
+    userEvent: {
+      groupBy: jest.fn().mockResolvedValue([]),
+    },
     findUserByIdOrClerkId: jest.fn(),
   };
   const redis = { bumpFeedRevision: jest.fn() };
@@ -44,12 +47,18 @@ describe('PlansService', () => {
         take: 25,
       }),
     );
-    expect(prisma.plan.count).toHaveBeenCalledWith({ where: { status: 'ACTIVE' } });
+    expect(prisma.plan.count).toHaveBeenCalledWith({
+      where: { status: 'ACTIVE' },
+    });
   });
 
   it('rejects invalid pagination instead of passing it to Prisma', async () => {
-    await expect(service.findAll({ page: -1 })).rejects.toThrow(BadRequestException);
-    await expect(service.findAll({ limit: 101 })).rejects.toThrow(BadRequestException);
+    await expect(service.findAll({ page: -1 })).rejects.toThrow(
+      BadRequestException,
+    );
+    await expect(service.findAll({ limit: 101 })).rejects.toThrow(
+      BadRequestException,
+    );
     expect(prisma.plan.findMany).not.toHaveBeenCalled();
   });
 
@@ -60,7 +69,9 @@ describe('PlansService', () => {
       userId: 'owner-id',
     });
 
-    await expect(service.findOne('pending-plan')).rejects.toThrow(NotFoundException);
+    await expect(service.findOne('pending-plan')).rejects.toThrow(
+      NotFoundException,
+    );
   });
 
   it('allows the owner to view their own non-active plan', async () => {
@@ -70,11 +81,16 @@ describe('PlansService', () => {
       userId: 'owner-id',
     };
     prisma.plan.findUnique.mockResolvedValue(plan);
-    prisma.findUserByIdOrClerkId.mockResolvedValue({ id: 'owner-id', role: 'USER' });
+    prisma.findUserByIdOrClerkId.mockResolvedValue({
+      id: 'owner-id',
+      role: 'USER',
+    });
     prisma.boost.findMany.mockResolvedValue([]);
     prisma.favorite.findMany.mockResolvedValue([]);
 
-    await expect(service.findOne('pending-plan', 'owner-clerk-id')).resolves.toMatchObject({
+    await expect(
+      service.findOne('pending-plan', 'owner-clerk-id'),
+    ).resolves.toMatchObject({
       ...plan,
       isBoosted: false,
       isFavorited: false,

@@ -1,10 +1,18 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { EventType, FeedSource, Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { FeedConfigurationService } from './feed-config.service';
-import { composeFeedPage, RankedFeedCandidate, scoreFeedCandidate } from './feed-ranking';
+import {
+  composeFeedPage,
+  RankedFeedCandidate,
+  scoreFeedCandidate,
+} from './feed-ranking';
 
 const SESSION_TTL_SECONDS = 30 * 60;
 const MAX_LIMIT = 50;
@@ -24,10 +32,14 @@ const feedCandidateSelect = {
   ville: true,
   createdAt: true,
   isFeatured: true,
+  boostsCount: true,
+  sharesCount: true,
   categories: { select: { id: true } },
   _count: { select: { favorites: true, comments: true, boosts: true } },
 } satisfies Prisma.PlanSelect;
-type FeedCandidate = Prisma.PlanGetPayload<{ select: typeof feedCandidateSelect }>;
+type FeedCandidate = Prisma.PlanGetPayload<{
+  select: typeof feedCandidateSelect;
+}>;
 type CandidateRef = { id: string; score: number };
 type PageEntry = { id: string; source: FeedSource; score: number };
 
@@ -41,20 +53,29 @@ export class FeedService {
 
   async getRecommended(
     clerkId: string,
-    options: { page?: number; limit?: number; sessionId?: string; refresh?: boolean } = {},
-  ): Promise<{ plans: Array<FeedPlan & { source?: FeedSource }>; sessionId: string }> {
+    options: {
+      page?: number;
+      limit?: number;
+      sessionId?: string;
+      refresh?: boolean;
+    } = {},
+  ): Promise<{
+    plans: Array<FeedPlan & { source?: FeedSource }>;
+    sessionId: string;
+  }> {
     const page = options.page ?? 1;
     const limit = options.limit ?? 20;
     if (!Number.isInteger(page) || page < 1) {
       throw new BadRequestException('page doit être un entier positif.');
     }
     if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-      throw new BadRequestException(`limit doit être compris entre 1 et ${MAX_LIMIT}.`);
+      throw new BadRequestException(
+        `limit doit être compris entre 1 et ${MAX_LIMIT}.`,
+      );
     }
 
-    const sessionId = options.refresh || !options.sessionId
-      ? randomUUID()
-      : options.sessionId;
+    const sessionId =
+      options.refresh || !options.sessionId ? randomUUID() : options.sessionId;
     if (!/^[\w-]{1,80}$/.test(sessionId)) {
       throw new BadRequestException('sessionId invalide.');
     }
@@ -72,7 +93,11 @@ export class FeedService {
 
     const { version, settings } = await this.configuration.getConfiguration();
     if (!settings.enabled) {
-      const legacyPlans = await this.getLegacyRecommended(clerkId, user.ville, user.interests);
+      const legacyPlans = await this.getLegacyRecommended(
+        clerkId,
+        user.ville,
+        user.interests,
+      );
       return {
         sessionId,
         plans: await this.attachViewerState(legacyPlans, user.id),
@@ -80,7 +105,9 @@ export class FeedService {
     }
     const revision = await this.redis.getFeedRevision();
     const sessionKey = `feed:session:v2:${user.id}:${sessionId}:limit:${limit}:revision:${revision}:config:${version}`;
-    const cachedSession = await this.redis.get(sessionKey) as PageEntry[] | null;
+    const cachedSession = (await this.redis.get(sessionKey)) as
+      | PageEntry[]
+      | null;
     let sessionEntries: PageEntry[];
 
     if (cachedSession?.length) {
@@ -130,13 +157,22 @@ export class FeedService {
           (entry, idx) => entry.id === featured.id && idx < (fIdx + 1) * 6,
         );
         if (!alreadyInTop) {
-          const existingIdx = selectedWithFeatured.findIndex((e) => e.id === featured.id);
+          const existingIdx = selectedWithFeatured.findIndex(
+            (e) => e.id === featured.id,
+          );
           if (existingIdx >= 0) selectedWithFeatured.splice(existingIdx, 1);
-          const targetSlot = Math.min(2 + fIdx * 6, selectedWithFeatured.length);
+          const targetSlot = Math.min(
+            2 + fIdx * 6,
+            selectedWithFeatured.length,
+          );
           selectedWithFeatured.splice(targetSlot, 0, featured);
         }
       }
-      sessionEntries = selectedWithFeatured.map(({ id, source, score }) => ({ id, source, score }));
+      sessionEntries = selectedWithFeatured.map(({ id, source, score }) => ({
+        id,
+        source,
+        score,
+      }));
       await this.redis.set(sessionKey, sessionEntries, SESSION_TTL_SECONDS);
     }
     const entries = sessionEntries.slice((page - 1) * limit, page * limit);
@@ -166,7 +202,7 @@ export class FeedService {
     interests: Array<{ categorieId: string }>,
   ): Promise<FeedPlan[]> {
     const cacheKey = `feed:recommended:${clerkId}`;
-    const cached = await this.redis.get(cacheKey);
+    const cached: unknown = await this.redis.get(cacheKey);
     if (Array.isArray(cached)) return cached as FeedPlan[];
 
     const since30d = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -176,20 +212,32 @@ export class FeedService {
       include: feedPlanInclude,
       orderBy: { createdAt: 'desc' },
     });
-    const categoryIds = new Set(interests.map((interest) => interest.categorieId));
+    const categoryIds = new Set(
+      interests.map((interest) => interest.categorieId),
+    );
     const scored = plans.map((plan) => {
       const ageDays = (Date.now() - plan.createdAt.getTime()) / 86_400_000;
       const freshness = Math.max(0, 30 - ageDays);
       const popularity = Math.min(
         40,
-        plan._count.favorites * 5 + plan._count.boosts * 4 + plan._count.comments,
+        plan._count.favorites * 5 +
+          plan._count.boosts * 4 +
+          plan._count.comments,
       );
-      const relevance = plan.categories.some((category) => categoryIds.has(category.id)) ? 20 : 0;
+      const relevance = plan.categories.some((category) =>
+        categoryIds.has(category.id),
+      )
+        ? 20
+        : 0;
       const cityBonus =
-        userVille && plan.ville.toLowerCase() === userVille.toLowerCase() ? 0.2 : 0;
+        userVille && plan.ville.toLowerCase() === userVille.toLowerCase()
+          ? 0.2
+          : 0;
       return {
         plan,
-        score: Math.round((freshness + popularity + relevance) * (1 + cityBonus)),
+        score: Math.round(
+          (freshness + popularity + relevance) * (1 + cityBonus),
+        ),
       };
     });
     const result = scored
@@ -212,23 +260,43 @@ export class FeedService {
     seen: Set<string>,
     revision: number,
     configVersion: number,
-    settings: Awaited<ReturnType<FeedConfigurationService['getConfiguration']>>['settings'],
+    settings: Awaited<
+      ReturnType<FeedConfigurationService['getConfiguration']>
+    >['settings'],
   ): Promise<Record<FeedSource, RankedFeedCandidate[]>> {
-    const sources = [FeedSource.INTEREST, FeedSource.FOLLOWING, FeedSource.DISCOVERY];
+    const sources = [
+      FeedSource.INTEREST,
+      FeedSource.FOLLOWING,
+      FeedSource.DISCOVERY,
+    ];
     const cacheKeys = sources.map(
       (source) =>
         `feed:candidates:v2:${user.id}:${source}:${revision}:${configVersion}`,
     );
-    const cached = await Promise.all(cacheKeys.map((key) => this.redis.get(key)));
+    const cached = await Promise.all(
+      cacheKeys.map((key) => this.redis.get(key)),
+    );
     const allCached = cached.every((pool) => Array.isArray(pool));
-    const explicitInterests = new Set(user.interests.map((interest) => interest.categorieId));
-    const hiddenCategories = new Set(user.preferences.map((preference) => preference.categoryId));
-    const affinity = new Map(user.affinities.map((item) => [item.categoryId, item.score]));
-    const followedUsers = new Set(user.following.map((follow) => follow.followingId));
+    const explicitInterests = new Set(
+      user.interests.map((interest) => interest.categorieId),
+    );
+    const hiddenCategories = new Set(
+      user.preferences.map((preference) => preference.categoryId),
+    );
+    const affinity = new Map(
+      user.affinities.map((item) => [item.categoryId, item.score]),
+    );
+    const followedUsers = new Set(
+      user.following.map((follow) => follow.followingId),
+    );
     let candidates: FeedCandidate[];
 
     if (allCached) {
-      const ids = [...new Set((cached as CandidateRef[][]).flat().map((candidate) => candidate.id))];
+      const ids = [
+        ...new Set(
+          (cached as CandidateRef[][]).flat().map((candidate) => candidate.id),
+        ),
+      ];
       candidates = ids.length
         ? await this.prisma.plan.findMany({
             where: { id: { in: ids }, status: 'ACTIVE' },
@@ -299,10 +367,13 @@ export class FeedService {
       if (categoryIds.some((id) => hiddenCategories.has(id))) continue;
 
       const hasInterest = categoryIds.some((id) => explicitInterests.has(id));
-      const hasAffinity = categoryIds.some((id) => (affinity.get(id) ?? 0) > 0.25);
+      const hasAffinity = categoryIds.some(
+        (id) => (affinity.get(id) ?? 0) > 0.25,
+      );
       const isFollowed = followedUsers.has(plan.userId);
       const sameCity =
-        !!user.ville && plan.ville.toLocaleLowerCase() === user.ville.toLocaleLowerCase();
+        !!user.ville &&
+        plan.ville.toLocaleLowerCase() === user.ville.toLocaleLowerCase();
       const base = {
         ...plan,
         score: 0,
@@ -315,20 +386,34 @@ export class FeedService {
         freshnessWeight: settings.feed.freshnessWeight,
         popularityWeight: settings.feed.popularityWeight,
         affinityWeight: settings.feed.affinityWeight,
-        affinity: categoryIds.reduce((total, id) => total + (affinity.get(id) ?? 0), 0),
+        affinity: categoryIds.reduce(
+          (total, id) => total + (affinity.get(id) ?? 0),
+          0,
+        ),
         sameCity,
       });
       const score = plan.isFeatured ? baseScore + 2.5 : baseScore;
       const ranked = { ...base, score };
 
-      if (explicitInterests.size === 0 && !isFollowed) {
-        pools[sameCity ? FeedSource.INTEREST : FeedSource.DISCOVERY].push(ranked);
-      } else if (hasInterest) {
-        pools[FeedSource.INTEREST].push({ ...ranked, source: FeedSource.INTEREST });
+      if (explicitInterests.size === 0 && affinity.size === 0 && !isFollowed) {
+        pools[sameCity ? FeedSource.INTEREST : FeedSource.DISCOVERY].push(
+          ranked,
+        );
+      } else if (hasInterest || hasAffinity) {
+        pools[FeedSource.INTEREST].push({
+          ...ranked,
+          source: FeedSource.INTEREST,
+        });
       } else if (isFollowed) {
-        pools[FeedSource.FOLLOWING].push({ ...ranked, source: FeedSource.FOLLOWING });
+        pools[FeedSource.FOLLOWING].push({
+          ...ranked,
+          source: FeedSource.FOLLOWING,
+        });
       } else {
-        pools[FeedSource.DISCOVERY].push({ ...ranked, source: FeedSource.DISCOVERY });
+        pools[FeedSource.DISCOVERY].push({
+          ...ranked,
+          source: FeedSource.DISCOVERY,
+        });
       }
       cachedIds.add(plan.id);
     }
@@ -340,7 +425,11 @@ export class FeedService {
         .slice(0, CANDIDATE_LIMIT)
         .map(({ id, score }) => ({ id, score }));
       pools[source] = windowed.slice(0, CANDIDATE_LIMIT);
-      await this.redis.set(cacheKeys[index], refs, settings.candidateTtlSeconds);
+      await this.redis.set(
+        cacheKeys[index],
+        refs,
+        settings.candidateTtlSeconds,
+      );
     }
     return pools;
   }
@@ -361,7 +450,11 @@ export class FeedService {
   private async attachViewerState<T extends { id: string }>(
     plans: T[],
     viewerIdOrClerkId?: string,
-  ): Promise<Array<T & { isBoosted?: boolean; isFavorited?: boolean; viewsCount: number }>> {
+  ): Promise<
+    Array<
+      T & { isBoosted?: boolean; isFavorited?: boolean; viewsCount: number }
+    >
+  > {
     if (plans.length === 0) return [];
     const planIds = plans.map((plan) => plan.id);
 
@@ -370,7 +463,9 @@ export class FeedService {
       where: { planId: { in: planIds }, eventType: EventType.VIEW },
       _count: { id: true },
     });
-    const viewsByPlan = new Map(viewRows.map((row) => [row.planId, row._count.id]));
+    const viewsByPlan = new Map(
+      viewRows.map((row) => [row.planId, row._count.id]),
+    );
 
     const viewer = viewerIdOrClerkId
       ? await this.prisma.findUserByIdOrClerkId(viewerIdOrClerkId)
@@ -415,11 +510,13 @@ export class FeedService {
       throw new BadRequestException('page doit être un entier positif.');
     }
     if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-      throw new BadRequestException(`limit doit être compris entre 1 et ${MAX_LIMIT}.`);
+      throw new BadRequestException(
+        `limit doit être compris entre 1 et ${MAX_LIMIT}.`,
+      );
     }
 
     const cacheKey = `feed:top_weekly:p${page}:l${limit}`;
-    const cached = await this.redis.get(cacheKey);
+    const cached: unknown = await this.redis.get(cacheKey);
     if (Array.isArray(cached)) {
       return this.attachViewerState(cached as FeedPlan[], viewerClerkId);
     }

@@ -35,7 +35,6 @@ const reelPlanInclude = {
   reelLaunch: true,
 } satisfies Prisma.PlanInclude;
 
-type ReelPlan = Prisma.PlanGetPayload<{ include: typeof reelPlanInclude }>;
 const reelCandidateSelect = {
   id: true,
   userId: true,
@@ -44,13 +43,17 @@ const reelCandidateSelect = {
   reelFormat: true,
   reelReadyAt: true,
   isFeatured: true,
+  boostsCount: true,
+  sharesCount: true,
   categories: { select: { id: true } },
   media: { select: { type: true, processingStatus: true } },
   _count: { select: { favorites: true, comments: true, boosts: true } },
   reelMetric: true,
   reelLaunch: true,
 } satisfies Prisma.PlanSelect;
-type ReelCandidate = Prisma.PlanGetPayload<{ select: typeof reelCandidateSelect }>;
+type ReelCandidate = Prisma.PlanGetPayload<{
+  select: typeof reelCandidateSelect;
+}>;
 type SessionEntry = { id: string; source: FeedSource };
 type ReelRanked = RankedFeedCandidate & {
   plan: ReelCandidate;
@@ -217,7 +220,8 @@ export class ReelsService {
       // Fallback 3: if all candidates were already seen in this session, recycle non-stopped ones
       if (eligible.length === 0 && candidates.length > 0) {
         eligible = candidates.filter(
-          (plan) => launchByPlan.get(plan.id)?.status !== ReelLaunchStatus.STOPPED,
+          (plan) =>
+            launchByPlan.get(plan.id)?.status !== ReelLaunchStatus.STOPPED,
         );
       }
       const ranked = this.rankCandidates(

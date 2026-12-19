@@ -19,7 +19,14 @@ import { ModeratePlanDto } from './dto/moderate-plan.dto';
 import { UpdateAdminUserDto } from './dto/update-admin-user.dto';
 import { UpdateAdminMeDto } from './dto/update-admin-me.dto';
 import { ChangeAdminPasswordDto } from './dto/change-admin-password.dto';
-import { PlanStatus, ReelFormat, ReportStatus, Role, Prisma } from '@prisma/client';
+import {
+  Langue,
+  PlanStatus,
+  ReelFormat,
+  ReportStatus,
+  Role,
+  Prisma,
+} from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import * as bcrypt from 'bcryptjs';
 
@@ -58,7 +65,10 @@ export class AdminService {
     }
 
     // 4. Comparaison sécurisée du mot de passe avec bcrypt
-    const isPasswordValid = await bcrypt.compare(dto.password, user.passwordHash);
+    const isPasswordValid = await bcrypt.compare(
+      dto.password,
+      user.passwordHash,
+    );
     if (!isPasswordValid) {
       await this.rateLimiter.recordFailedAttempt(rateLimitKey);
       throw new UnauthorizedException('Email ou mot de passe incorrect');
@@ -94,7 +104,9 @@ export class AdminService {
       expiresIn: '4h',
     });
 
-    this.logger.log(`Connexion réussie de l'administrateur : ${user.email} (id: ${user.id})`);
+    this.logger.log(
+      `Connexion réussie de l'administrateur : ${user.email} (id: ${user.id})`,
+    );
 
     return {
       accessToken,
@@ -143,7 +155,9 @@ export class AdminService {
     const data: Prisma.UserUpdateInput = {};
     if (dto.nom !== undefined) data.nom = dto.nom.trim();
     if (dto.ville !== undefined) data.ville = dto.ville.trim() || null;
-    if (dto.langue !== undefined) data.langue = dto.langue;
+    if (dto.langue !== undefined) {
+      data.langue = dto.langue === 'fr' ? Langue.FR : Langue.EN;
+    }
 
     const updated = await this.prisma.user.update({
       where: { id: adminId },
@@ -179,7 +193,9 @@ export class AdminService {
       select: { id: true, email: true, passwordHash: true },
     });
     if (!admin || !admin.passwordHash) {
-      throw new BadRequestException('Ce compte ne dispose pas d’un mot de passe local.');
+      throw new BadRequestException(
+        'Ce compte ne dispose pas d’un mot de passe local.',
+      );
     }
 
     const valid = await bcrypt.compare(dto.currentPassword, admin.passwordHash);
@@ -187,7 +203,9 @@ export class AdminService {
       throw new UnauthorizedException('Le mot de passe actuel est incorrect.');
     }
     if (dto.currentPassword === dto.newPassword) {
-      throw new BadRequestException('Le nouveau mot de passe doit être différent de l’actuel.');
+      throw new BadRequestException(
+        'Le nouveau mot de passe doit être différent de l’actuel.',
+      );
     }
 
     const nextHash = await bcrypt.hash(dto.newPassword, 12);
@@ -220,7 +238,9 @@ export class AdminService {
       where: { email: normalizedEmail },
     });
     if (existingEmail) {
-      throw new ConflictException('Un utilisateur avec cette adresse email existe déjà');
+      throw new ConflictException(
+        'Un utilisateur avec cette adresse email existe déjà',
+      );
     }
 
     // 2. Vérifier si un clerkId a été fourni et s'il est déjà pris
@@ -229,7 +249,9 @@ export class AdminService {
         where: { clerkId: dto.clerkId },
       });
       if (existingClerk) {
-        throw new ConflictException('Un utilisateur avec cet identifiant Clerk existe déjà');
+        throw new ConflictException(
+          'Un utilisateur avec cet identifiant Clerk existe déjà',
+        );
       }
     }
 
@@ -267,14 +289,20 @@ export class AdminService {
       },
     });
 
-    this.logger.log(`Nouvel utilisateur créé par admin: ${user.email} (rôle: ${user.role})`);
+    this.logger.log(
+      `Nouvel utilisateur créé par admin: ${user.email} (rôle: ${user.role})`,
+    );
     return user;
   }
 
   /**
    * Attribuer ou modifier le rôle d'un utilisateur
    */
-  async assignRole(userId: string, dto: AssignRoleDto, currentAdminId?: string) {
+  async assignRole(
+    userId: string,
+    dto: AssignRoleDto,
+    currentAdminId?: string,
+  ) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
     });
@@ -284,7 +312,11 @@ export class AdminService {
     }
 
     // Empêcher l'administrateur de s'auto-rétrograder
-    if (currentAdminId && user.id === currentAdminId && dto.role !== Role.ADMIN) {
+    if (
+      currentAdminId &&
+      user.id === currentAdminId &&
+      dto.role !== Role.ADMIN
+    ) {
       throw new BadRequestException(
         "Action refusée : Vous ne pouvez pas révoquer vos propres privilèges d'administrateur",
       );
@@ -302,7 +334,9 @@ export class AdminService {
       },
     });
 
-    this.logger.log(`Rôle de l'utilisateur ${user.email} modifié en: ${dto.role}`);
+    this.logger.log(
+      `Rôle de l'utilisateur ${user.email} modifié en: ${dto.role}`,
+    );
     return updated;
   }
 
@@ -348,14 +382,23 @@ export class AdminService {
   /**
    * Modifier les données d'un utilisateur (nom, email, ville, mot de passe, rôle)
    */
-  async updateUser(id: string, dto: UpdateAdminUserDto, currentAdminId?: string) {
+  async updateUser(
+    id: string,
+    dto: UpdateAdminUserDto,
+    currentAdminId?: string,
+  ) {
     const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) {
       throw new NotFoundException('Utilisateur introuvable');
     }
 
     // Vérifier si tentative d'auto-rétrogradation
-    if (currentAdminId && user.id === currentAdminId && dto.role && dto.role !== Role.ADMIN) {
+    if (
+      currentAdminId &&
+      user.id === currentAdminId &&
+      dto.role &&
+      dto.role !== Role.ADMIN
+    ) {
       throw new BadRequestException(
         "Action refusée : Vous ne pouvez pas révoquer vos propres privilèges d'administrateur",
       );
@@ -377,7 +420,9 @@ export class AdminService {
           where: { email: normalizedEmail },
         });
         if (existing) {
-          throw new ConflictException('Cette adresse email est déjà utilisée par un autre compte');
+          throw new ConflictException(
+            'Cette adresse email est déjà utilisée par un autre compte',
+          );
         }
         updateData.email = normalizedEmail;
       }
@@ -420,7 +465,10 @@ export class AdminService {
     }
 
     await this.prisma.user.delete({ where: { id } });
-    return { success: true, message: `Utilisateur ${user.email} supprimé avec succès` };
+    return {
+      success: true,
+      message: `Utilisateur ${user.email} supprimé avec succès`,
+    };
   }
 
   /**
@@ -518,7 +566,9 @@ export class AdminService {
 
     // Merge Redis daily active users across the last 7 days for accurate retention
     for (let offset = 6; offset >= 0; offset--) {
-      const day = new Date(Date.now() - offset * 86400 * 1000).toISOString().slice(0, 10);
+      const day = new Date(Date.now() - offset * 86400 * 1000)
+        .toISOString()
+        .slice(0, 10);
       const redisUsers = await this.redis.getDailyActiveUserIds(day);
       for (const userId of redisUsers) {
         let set = daysByUser.get(userId);
@@ -531,9 +581,13 @@ export class AdminService {
     }
 
     const activeUsersCount = daysByUser.size;
-    const returningUsersCount = Array.from(daysByUser.values()).filter((days) => days.size >= 2).length;
+    const returningUsersCount = Array.from(daysByUser.values()).filter(
+      (days) => days.size >= 2,
+    ).length;
     const retentionRate =
-      activeUsersCount > 0 ? Math.round((returningUsersCount / activeUsersCount) * 100) : 0;
+      activeUsersCount > 0
+        ? Math.round((returningUsersCount / activeUsersCount) * 100)
+        : 0;
 
     return {
       users: usersCount,
@@ -552,7 +606,9 @@ export class AdminService {
   async getDailyStats() {
     const days: string[] = [];
     for (let offset = 6; offset >= 0; offset--) {
-      days.push(new Date(Date.now() - offset * 86400 * 1000).toISOString().slice(0, 10));
+      days.push(
+        new Date(Date.now() - offset * 86400 * 1000).toISOString().slice(0, 10),
+      );
     }
 
     const since = new Date(`${days[0]}T00:00:00.000Z`);
@@ -611,7 +667,10 @@ export class AdminService {
       this.redis.getActiveUserIds(10 * 60 * 1000),
     ]);
 
-    const byId = new Map<string, { id: string; nom: string; avatarUrl: string | null }>();
+    const byId = new Map<
+      string,
+      { id: string; nom: string; avatarUrl: string | null }
+    >();
     for (const entry of eventActive) {
       byId.set(entry.user.id, entry.user);
     }
@@ -632,7 +691,13 @@ export class AdminService {
   }
 
   // ─── Liste des plans pour modération ──────────────────────────
-  async getPlans(page = 1, limit = 20, status?: string, format?: ReelFormat, search?: string) {
+  async getPlans(
+    page = 1,
+    limit = 20,
+    status?: string,
+    format?: ReelFormat,
+    search?: string,
+  ) {
     const skip = (page - 1) * limit;
     const where: Prisma.PlanWhereInput = {};
     if (status) where.status = status as PlanStatus;
@@ -663,7 +728,10 @@ export class AdminService {
   }
 
   async deletePlan(id: string, admin?: { id?: string; email?: string }) {
-    const plan = await this.prisma.plan.findUnique({ where: { id }, select: { id: true, titre: true } });
+    const plan = await this.prisma.plan.findUnique({
+      where: { id },
+      select: { id: true, titre: true },
+    });
     if (!plan) throw new NotFoundException('Plan introuvable');
     await this.prisma.plan.delete({ where: { id } });
     await this.redis.bumpFeedRevision();
@@ -680,7 +748,13 @@ export class AdminService {
 
   // ─── Gestion des Catégories ───────────────────────────────────
   async createCategory(
-    dto: { nomFr: string; nomEn: string; slug?: string; icone?: string; couleur?: string },
+    dto: {
+      nomFr: string;
+      nomEn: string;
+      slug?: string;
+      icone?: string;
+      couleur?: string;
+    },
     admin?: { id?: string; email?: string },
   ) {
     const nomFr = dto.nomFr?.trim();
@@ -696,8 +770,11 @@ export class AdminService {
       .slice(0, 60);
     if (!rawSlug) throw new BadRequestException('Slug invalide.');
 
-    const existing = await this.prisma.category.findUnique({ where: { slug: rawSlug } });
-    if (existing) throw new ConflictException('Une catégorie avec ce slug existe déjà.');
+    const existing = await this.prisma.category.findUnique({
+      where: { slug: rawSlug },
+    });
+    if (existing)
+      throw new ConflictException('Une catégorie avec ce slug existe déjà.');
 
     const couleur = /^#[0-9a-fA-F]{6}$/.test(dto.couleur?.trim() ?? '')
       ? dto.couleur!.trim()
@@ -721,7 +798,13 @@ export class AdminService {
 
   async updateCategory(
     id: string,
-    dto: { nomFr?: string; nomEn?: string; slug?: string; icone?: string; couleur?: string },
+    dto: {
+      nomFr?: string;
+      nomEn?: string;
+      slug?: string;
+      icone?: string;
+      couleur?: string;
+    },
     admin?: { id?: string; email?: string },
   ) {
     const existing = await this.prisma.category.findUnique({ where: { id } });
@@ -733,7 +816,9 @@ export class AdminService {
     if (dto.icone !== undefined) data.icone = dto.icone.trim().slice(0, 40);
     if (dto.couleur !== undefined) {
       if (!/^#[0-9a-fA-F]{6}$/.test(dto.couleur.trim())) {
-        throw new BadRequestException('Couleur hexadécimale invalide (ex: #e8610a).');
+        throw new BadRequestException(
+          'Couleur hexadécimale invalide (ex: #e8610a).',
+        );
       }
       data.couleur = dto.couleur.trim();
     }
@@ -747,7 +832,9 @@ export class AdminService {
         .slice(0, 60);
       if (!cleanSlug) throw new BadRequestException('Slug invalide.');
       if (cleanSlug !== existing.slug) {
-        const conflict = await this.prisma.category.findUnique({ where: { slug: cleanSlug } });
+        const conflict = await this.prisma.category.findUnique({
+          where: { slug: cleanSlug },
+        });
         if (conflict) throw new ConflictException('Ce slug est déjà utilisé.');
       }
       data.slug = cleanSlug;
@@ -783,12 +870,19 @@ export class AdminService {
   }
 
   // ─── Modérer un plan (changer status / featured) ──────────────
-  async updatePlan(id: string, data: ModeratePlanDto, admin?: { id?: string; email?: string }) {
+  async updatePlan(
+    id: string,
+    data: ModeratePlanDto,
+    admin?: { id?: string; email?: string },
+  ) {
     const updateData: Prisma.PlanUpdateInput = {
       ...(data.status !== undefined ? { status: data.status } : {}),
       ...(data.isFeatured !== undefined ? { isFeatured: data.isFeatured } : {}),
     };
-    const updated = await this.prisma.plan.update({ where: { id }, data: updateData });
+    const updated = await this.prisma.plan.update({
+      where: { id },
+      data: updateData,
+    });
     if (data.status === PlanStatus.ACTIVE) {
       await this.notifications.createInAppNotification({
         userId: updated.userId,
@@ -856,7 +950,9 @@ export class AdminService {
     }
 
     await this.recordAuditLog({
-      action: body.rejectPlan ? 'REPORT_RESOLVED_AND_PLAN_REJECTED' : `REPORT_${body.status}`,
+      action: body.rejectPlan
+        ? 'REPORT_RESOLVED_AND_PLAN_REJECTED'
+        : `REPORT_${body.status}`,
       targetType: 'REPORT',
       targetId: id,
       details: updated.plan?.titre ?? report.raison,
@@ -918,7 +1014,10 @@ export class AdminService {
     };
   }
 
-  async cleanupOldEvents(retentionDays = 90, admin?: { id?: string; email?: string }) {
+  async cleanupOldEvents(
+    retentionDays = 90,
+    admin?: { id?: string; email?: string },
+  ) {
     const safeDays = Math.min(Math.max(retentionDays, 30), 365);
     const cutoff = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000);
     const result = await this.prisma.userEvent.deleteMany({
@@ -931,6 +1030,10 @@ export class AdminService {
       adminId: admin?.id,
       adminEmail: admin?.email,
     });
-    return { success: true, deletedCount: result.count, retentionDays: safeDays };
+    return {
+      success: true,
+      deletedCount: result.count,
+      retentionDays: safeDays,
+    };
   }
 }
