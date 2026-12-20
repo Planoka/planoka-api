@@ -21,9 +21,26 @@ export class SearchService {
       this.prisma.plan.findMany({
         where: {
           status: 'ACTIVE',
-          OR: [{ titre: contains }, { description: contains }, { ville: contains }],
+          OR: [
+            { titre: contains },
+            { description: contains },
+            { ville: contains },
+            { user: { nom: contains } },
+            {
+              categories: {
+                some: {
+                  OR: [{ nomFr: contains }, { nomEn: contains }, { slug: contains }],
+                },
+              },
+            },
+          ],
         },
-        include: { categories: true, user: { select: { id: true, nom: true, avatarUrl: true } }, _count: { select: { favorites: true, comments: true, boosts: true } } },
+        include: {
+          media: { orderBy: { position: 'asc' } },
+          categories: true,
+          user: { select: { id: true, nom: true, avatarUrl: true } },
+          _count: { select: { favorites: true, comments: true, boosts: true } },
+        },
         orderBy: { createdAt: 'desc' },
         take: 20,
       }),
