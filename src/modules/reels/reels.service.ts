@@ -21,6 +21,10 @@ import {
   RankedFeedCandidate,
   stableHash,
 } from '../feed/feed-ranking';
+import {
+  measureSync,
+  recordRankingTiming,
+} from '../../common/timing/request-timing';
 import { ReelEventDto } from './dto/reel-event.dto';
 
 const SESSION_TTL_SECONDS = 30 * 60;
@@ -224,40 +228,46 @@ export class ReelsService {
             launchByPlan.get(plan.id)?.status !== ReelLaunchStatus.STOPPED,
         );
       }
-      const ranked = this.rankCandidates(
-        eligible,
-        user,
-        settings.reels.freshnessHalfLifeDays,
-      );
-      const pools: Record<FeedSource, ReelRanked[]> = {
-        [FeedSource.INTEREST]: [],
-        [FeedSource.FOLLOWING]: [],
-        [FeedSource.DISCOVERY]: [],
-      };
-      for (const candidate of ranked) pools[candidate.source].push(candidate);
+      const { spaced, ranked, candidateCount } = measureSync(recordRankingTiming, () => {
+        const ranked = this.rankCandidates(
+          eligible,
+          user,
+          settings.reels.freshnessHalfLifeDays,
+        );
+        const pools: Record<FeedSource, ReelRanked[]> = {
+          [FeedSource.INTEREST]: [],
+          [FeedSource.FOLLOWING]: [],
+          [FeedSource.DISCOVERY]: [],
+        };
+        for (const candidate of ranked) pools[candidate.source].push(candidate);
 
-      const candidateCount = Object.values(pools).reduce(
-        (total, pool) => total + pool.length,
-        0,
-      );
-      const mixedIds = composeFeedPage(
-        pools,
-        candidateCount,
-        {
-          interestRatio: settings.reels.interestRatio,
-          followingRatio: settings.reels.followingRatio,
-          discoveryRatio: settings.reels.discoveryRatio,
-        },
-        `${user.id}:${sessionId}`,
-      );
-      const rankedById = new Map(
-        ranked.map((candidate) => [candidate.id, candidate]),
-      );
-      const mixed = mixedIds.flatMap((candidate) => {
-        const rankedCandidate = rankedById.get(candidate.id);
-        return rankedCandidate ? [rankedCandidate] : [];
+        const candidateCount = Object.values(pools).reduce(
+          (total, pool) => total + pool.length,
+          0,
+        );
+        const mixedIds = composeFeedPage(
+          pools,
+          candidateCount,
+          {
+            interestRatio: settings.reels.interestRatio,
+            followingRatio: settings.reels.followingRatio,
+            discoveryRatio: settings.reels.discoveryRatio,
+          },
+          `${user.id}:${sessionId}`,
+        );
+        const rankedById = new Map(
+          ranked.map((candidate) => [candidate.id, candidate]),
+        );
+        const mixed = mixedIds.flatMap((candidate) => {
+          const rankedCandidate = rankedById.get(candidate.id);
+          return rankedCandidate ? [rankedCandidate] : [];
+        });
+        return {
+          spaced: this.spaceAuthors(mixed, candidateCount),
+          ranked,
+          candidateCount,
+        };
       });
-      const spaced = this.spaceAuthors(mixed, candidateCount);
       const balanced = this.enforceFormatQuotas(
         spaced,
         ranked,

@@ -71,7 +71,7 @@ async function bootstrap() {
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Feed-Session-Id'],
-    exposedHeaders: ['X-Feed-Session-Id'],
+    exposedHeaders: ['X-Feed-Session-Id', 'Server-Timing'],
   });
 
   // Préfixe global : tous les endpoints commencent par /api

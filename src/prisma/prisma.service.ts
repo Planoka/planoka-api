@@ -1,5 +1,6 @@
 import { Injectable, OnModuleDestroy, Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { recordPrismaTiming } from '../common/timing/request-timing';
 
 const globalForPrisma = globalThis as unknown as {
   __planokaPrisma?: PrismaClient;
@@ -29,6 +30,20 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
     if (!globalForPrisma.__planokaPrisma) {
       globalForPrisma.__planokaPrisma = this;
     }
+
+    this.$use(async (params, next) => {
+      const startNs = process.hrtime.bigint();
+      try {
+        return await next(params);
+      } finally {
+        const durationMs = Number(process.hrtime.bigint() - startNs) / 1_000_000;
+        recordPrismaTiming({
+          model: params.model,
+          action: params.action,
+          durationMs,
+        });
+      }
+    });
 
     if (process.env.NODE_ENV === 'development') {
       (this as unknown as { $on: (event: string, cb: (e: { duration: number; query: string }) => void) => void }).$on(

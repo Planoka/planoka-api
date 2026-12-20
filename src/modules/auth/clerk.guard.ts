@@ -5,6 +5,7 @@ import { JwtService } from '@nestjs/jwt';
 import { IS_PUBLIC_KEY } from './roles.decorator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { verifyToken } from '@clerk/backend';
+import { recordAuthTiming } from '../../common/timing/request-timing';
 
 @Injectable()
 export class ClerkGuard implements CanActivate {
@@ -16,6 +17,16 @@ export class ClerkGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    const startNs = process.hrtime.bigint();
+    try {
+      return await this.verifyRequest(context);
+    } finally {
+      const durationMs = Number(process.hrtime.bigint() - startNs) / 1_000_000;
+      recordAuthTiming(durationMs);
+    }
+  }
+
+  private async verifyRequest(context: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),

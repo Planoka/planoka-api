@@ -13,6 +13,10 @@ import {
   RankedFeedCandidate,
   scoreFeedCandidate,
 } from './feed-ranking';
+import {
+  measureSync,
+  recordRankingTiming,
+} from '../../common/timing/request-timing';
 
 const SESSION_TTL_SECONDS = 30 * 60;
 const MAX_LIMIT = 50;
@@ -136,11 +140,13 @@ export class FeedService {
         (total, pool) => total + pool.length,
         0,
       );
-      const selected = composeFeedPage(
-        pools,
-        candidateCount,
-        settings.feed,
-        `${user.id}:${sessionId}`,
+      const selected = measureSync(recordRankingTiming, () =>
+        composeFeedPage(
+          pools,
+          candidateCount,
+          settings.feed,
+          `${user.id}:${sessionId}`,
+        ),
       );
       // Intercaler périodiquement les plans boostés par l'admin (À la une), même hors intérêts de l'utilisateur
       const featuredCandidates = [

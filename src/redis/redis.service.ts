@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
+import { recordRedisTiming } from '../common/timing/request-timing';
 
 const RELEASE_LOCK_SCRIPT = `
   if redis.call('GET', KEYS[1]) == ARGV[1] then
@@ -213,7 +214,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
    */
   async get(key: string): Promise<any> {
     if (!this.client) return null;
-
+    const startNs = process.hrtime.bigint();
     try {
       const data = await this.client.get(key);
       if (!data) return null;
@@ -229,6 +230,8 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       this.logOperationFailure('lecture', error);
       return null;
+    } finally {
+      recordRedisTiming(Number(process.hrtime.bigint() - startNs) / 1_000_000);
     }
   }
 
@@ -237,7 +240,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
    */
   async set(key: string, value: any, ttlSeconds?: number): Promise<void> {
     if (!this.client) return;
-
+    const startNs = process.hrtime.bigint();
     const stringValue = JSON.stringify(value);
     try {
       if (ttlSeconds) {
@@ -247,6 +250,8 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       }
     } catch (error) {
       this.logOperationFailure('écriture', error);
+    } finally {
+      recordRedisTiming(Number(process.hrtime.bigint() - startNs) / 1_000_000);
     }
   }
 
@@ -255,17 +260,19 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
    */
   async del(key: string): Promise<void> {
     if (!this.client) return;
-
+    const startNs = process.hrtime.bigint();
     try {
       await this.client.del(key);
     } catch (error) {
       this.logOperationFailure('suppression', error);
+    } finally {
+      recordRedisTiming(Number(process.hrtime.bigint() - startNs) / 1_000_000);
     }
   }
 
   async incrementWithTtl(key: string, ttlSeconds: number): Promise<number | null> {
     if (!this.client) return null;
-
+    const startNs = process.hrtime.bigint();
     try {
       const count = await this.client.incr(key);
       if (count === 1 && ttlSeconds > 0) {
@@ -275,26 +282,34 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       this.logOperationFailure('incrément atomique', error);
       return null;
+    } finally {
+      recordRedisTiming(Number(process.hrtime.bigint() - startNs) / 1_000_000);
     }
   }
 
   async getSetMembers(key: string): Promise<string[]> {
     if (!this.client) return [];
+    const startNs = process.hrtime.bigint();
     try {
       return await this.client.smembers(key);
     } catch (error) {
       this.logOperationFailure('lecture du set', error);
       return [];
+    } finally {
+      recordRedisTiming(Number(process.hrtime.bigint() - startNs) / 1_000_000);
     }
   }
 
   async addToSet(key: string, values: string[], ttlSeconds: number): Promise<void> {
     if (!this.client || values.length === 0) return;
+    const startNs = process.hrtime.bigint();
     try {
       await this.client.sadd(key, ...values);
       await this.client.expire(key, ttlSeconds);
     } catch (error) {
       this.logOperationFailure('écriture du set', error);
+    } finally {
+      recordRedisTiming(Number(process.hrtime.bigint() - startNs) / 1_000_000);
     }
   }
 

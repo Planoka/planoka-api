@@ -1,0 +1,3 @@
+# Planoka Performance Optimization Progress
+
+- **F0 (Measure First)**: DONE — Added `AsyncLocalStorage` per-request timing (`RequestTimingMiddleware`, `PrismaService.$use`, `RedisService`, `ClerkGuard`, `FeedService`/`ReelsService` ranking, `ResponseInterceptor` `Server-Timing` header + `[PERF]` logs). Measured baseline cold start (134ms), local `SELECT 1` (1.2ms), and query counts (feed 8 cold / 6 warm, reels 10 cold / 8 warm, search 5, plan detail 6, profile 5). Documented in `docs/perf-diagnosis.md`. Next: F1 (Plumbing). Decisions: used local Docker Postgres (`planoka_test`) and Redis (`db 1`) exclusively; instrumented `PrismaService.$use` so query timing preserves `AsyncLocalStorage` context.

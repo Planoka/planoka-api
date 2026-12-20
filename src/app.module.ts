@@ -1,5 +1,6 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { RateLimitMiddleware } from './common/middleware/rate-limit.middleware';
+import { RequestTimingMiddleware } from './common/middleware/request-timing.middleware';
 import { ConfigModule } from '@nestjs/config';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -45,6 +46,6 @@ import { ReelsModule } from './modules/reels/reels.module';
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(RateLimitMiddleware).forRoutes('*');
+    consumer.apply(RequestTimingMiddleware, RateLimitMiddleware).forRoutes('*');
   }
 }
