@@ -78,4 +78,26 @@ describe('feed ranking', () => {
       2,
     );
   });
+
+  it('diversifies across categories when user has only discovery candidates', () => {
+    const discovery = [
+      { ...candidate('plan-1', FeedSource.DISCOVERY, 'u1', 'cat-food'), score: 100 },
+      { ...candidate('plan-2', FeedSource.DISCOVERY, 'u2', 'cat-food'), score: 99 },
+      { ...candidate('plan-3', FeedSource.DISCOVERY, 'u3', 'cat-food'), score: 98 },
+      { ...candidate('plan-4', FeedSource.DISCOVERY, 'u4', 'cat-sport'), score: 70 },
+      { ...candidate('plan-5', FeedSource.DISCOVERY, 'u5', 'cat-culture'), score: 65 },
+    ];
+    const page = composeFeedPage(
+      {
+        [FeedSource.INTEREST]: [],
+        [FeedSource.FOLLOWING]: [],
+        [FeedSource.DISCOVERY]: discovery,
+      },
+      3,
+      { interestRatio: 50, followingRatio: 25, discoveryRatio: 25 },
+      'session-cold-start',
+    );
+    const categories = new Set(page.map((item) => item.categories[0]?.id));
+    expect(categories.size).toBe(3);
+  });
 });

@@ -240,10 +240,33 @@ export class FeedService {
         ),
       };
     });
-    const result = scored
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 20)
-      .map(({ plan }) => plan);
+    const sorted = scored.sort((a, b) => b.score - a.score);
+    let result: FeedPlan[];
+    if (interests.length === 0) {
+      const buckets = new Map<string, FeedPlan[]>();
+      for (const { plan } of sorted) {
+        const key = plan.categories[0]?.id ?? '__uncategorized__';
+        const list = buckets.get(key);
+        if (list) list.push(plan);
+        else buckets.set(key, [plan]);
+      }
+      result = [];
+      const keys = Array.from(buckets.keys());
+      while (result.length < 20) {
+        let added = false;
+        for (const key of keys) {
+          if (result.length >= 20) break;
+          const list = buckets.get(key);
+          if (list && list.length > 0) {
+            result.push(list.shift()!);
+            added = true;
+          }
+        }
+        if (!added) break;
+      }
+    } else {
+      result = sorted.slice(0, 20).map(({ plan }) => plan);
+    }
     await this.redis.set(cacheKey, result, 600);
     return result;
   }
@@ -442,7 +465,7 @@ export class FeedService {
       const eligible = candidates.filter(
         (candidate) => candidate.createdAt.getTime() >= cutoff,
       );
-      if (eligible.length >= 30 || days === 30) return eligible;
+      if (eligible.length >= 20) return eligible;
     }
     return candidates;
   }

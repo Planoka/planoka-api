@@ -90,6 +90,58 @@ function quotas(limit: number, ratios: FeedRatios): Record<FeedSource, number> {
   return result;
 }
 
+function takeDiverseByCategory(
+  pool: RankedFeedCandidate[],
+  count: number,
+  alreadySelected: RankedFeedCandidate[] = [],
+): RankedFeedCandidate[] {
+  if (count <= 0 || pool.length === 0) return [];
+  if (count >= pool.length) return pool.splice(0, pool.length);
+
+  const existingCounts = new Map<string, number>();
+  for (const item of alreadySelected) {
+    const key = item.categories[0]?.id ?? '__uncategorized__';
+    existingCounts.set(key, (existingCounts.get(key) ?? 0) + 1);
+  }
+
+  // Group by primary category while preserving score-descending order inside each bucket
+  const buckets = new Map<string, RankedFeedCandidate[]>();
+  for (const item of pool) {
+    const key = item.categories[0]?.id ?? '__uncategorized__';
+    const list = buckets.get(key);
+    if (list) list.push(item);
+    else buckets.set(key, [item]);
+  }
+
+  const picked: RankedFeedCandidate[] = [];
+  const pickedIds = new Set<string>();
+  const bucketKeys = Array.from(buckets.keys()).sort(
+    (a, b) => (existingCounts.get(a) ?? 0) - (existingCounts.get(b) ?? 0),
+  );
+
+  while (picked.length < count) {
+    let addedInRound = false;
+    for (const key of bucketKeys) {
+      if (picked.length >= count) break;
+      const list = buckets.get(key);
+      if (!list || list.length === 0) continue;
+      const next = list.shift()!;
+      picked.push(next);
+      pickedIds.add(next.id);
+      addedInRound = true;
+    }
+    if (!addedInRound) break;
+  }
+
+  // Remove picked items from pool in-place
+  for (let i = pool.length - 1; i >= 0; i -= 1) {
+    if (pickedIds.has(pool[i].id)) {
+      pool.splice(i, 1);
+    }
+  }
+  return picked;
+}
+
 export function composeFeedPage(
   pools: Record<FeedSource, RankedFeedCandidate[]>,
   limit: number,
@@ -113,7 +165,11 @@ export function composeFeedPage(
     FeedSource.DISCOVERY,
   ]) {
     const pool = remaining.get(source)!;
-    selected.push(...pool.splice(0, requested[source]));
+    if (source === FeedSource.DISCOVERY) {
+      selected.push(...takeDiverseByCategory(pool, requested[source]));
+    } else {
+      selected.push(...pool.splice(0, requested[source]));
+    }
   }
 
   let unfilled = limit - selected.length;
@@ -124,7 +180,10 @@ export function composeFeedPage(
   ]) {
     if (unfilled <= 0) break;
     const pool = remaining.get(source)!;
-    const extra = pool.splice(0, unfilled);
+    const extra =
+      source === FeedSource.DISCOVERY
+        ? takeDiverseByCategory(pool, unfilled, selected)
+        : pool.splice(0, unfilled);
     selected.push(...extra);
     unfilled -= extra.length;
   }
