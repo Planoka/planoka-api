@@ -14,6 +14,11 @@ const userProfileFields = {
   langue: true,
   theme: true,
   ville: true,
+  onboardingCompletedAt: true,
+  termsVersion: true,
+  privacyVersion: true,
+  rulesVersion: true,
+  consentAcceptedAt: true,
   createdAt: true,
   updatedAt: true,
 };
@@ -51,13 +56,44 @@ export class UsersService {
     const user = await this.prisma.findUserByIdOrClerkId(clerkId);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
+    const { onboardingCompleted, ...rest } = dto;
+    const data: Record<string, unknown> = { ...rest };
+    if (onboardingCompleted === true) {
+      data.onboardingCompletedAt = user.onboardingCompletedAt ?? new Date();
+    }
+
     const updated = await this.prisma.user.update({
       where: { id: user.id },
-      data: dto,
+      data,
       select: userProfileFields,
     });
     if (dto.ville !== undefined) await this.redis.bumpFeedRevision();
     return updated;
+  }
+
+  async recordConsent(
+    clerkId: string,
+    dto: {
+      termsVersion: string;
+      privacyVersion: string;
+      rulesVersion: string;
+      acceptedAt?: string;
+    },
+  ) {
+    const user = await this.prisma.findUserByIdOrClerkId(clerkId);
+    if (!user) throw new NotFoundException('Utilisateur introuvable');
+
+    const acceptedAt = dto.acceptedAt ? new Date(dto.acceptedAt) : new Date();
+    return this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        termsVersion: dto.termsVersion,
+        privacyVersion: dto.privacyVersion,
+        rulesVersion: dto.rulesVersion,
+        consentAcceptedAt: acceptedAt,
+      },
+      select: userProfileFields,
+    });
   }
 
   async getPublicProfile(userId: string, viewerClerkId?: string) {

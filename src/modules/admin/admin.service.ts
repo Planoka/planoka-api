@@ -882,22 +882,32 @@ export class AdminService {
     const updated = await this.prisma.plan.update({
       where: { id },
       data: updateData,
+      include: { categories: true },
     });
     if (data.status === PlanStatus.ACTIVE) {
-      await this.notifications.createInAppNotification({
-        userId: updated.userId,
-        type: 'system',
-        title: 'Plan approuvé',
-        message: `Votre plan « ${updated.titre} » est maintenant en ligne !`,
+      await this.notifications.notifyPlanStatus({
+        recipientId: updated.userId,
         planId: updated.id,
+        planTitle: updated.titre,
+        status: 'ACTIVE',
       });
+      const primaryCategory = updated.categories[0];
+      if (primaryCategory && updated.ville) {
+        await this.notifications.notifyNewPlanInCategory({
+          planId: updated.id,
+          authorId: updated.userId,
+          categoryId: primaryCategory.id,
+          categoryNameFr: primaryCategory.nomFr,
+          categoryNameEn: primaryCategory.nomEn,
+          city: updated.ville,
+        });
+      }
     } else if (data.status === PlanStatus.REJECTED) {
-      await this.notifications.createInAppNotification({
-        userId: updated.userId,
-        type: 'system',
-        title: 'Plan non retenu',
-        message: `Votre plan « ${updated.titre} » n’a pas été validé par la modération.`,
+      await this.notifications.notifyPlanStatus({
+        recipientId: updated.userId,
         planId: updated.id,
+        planTitle: updated.titre,
+        status: 'REJECTED',
       });
     } else if (data.isFeatured === true) {
       await this.notifications.createInAppNotification({

@@ -76,27 +76,17 @@ export class InteractionsService {
         }),
       ]);
 
-      // Envoyer une notification in-app + push au propriétaire du plan si ce n'est pas lui-même
+      // Envoyer une notification groupée + web push au propriétaire du plan
       if (plan.userId !== user.id) {
-        await this.notifications.createInAppNotification({
-          userId: plan.userId,
-          type: 'boost',
-          title: 'Nouveau Boost',
-          message: `${user.nom} a boosté votre plan « ${plan.titre} »`,
+        await this.notifications.notifyPlanBoosted({
+          recipientId: plan.userId,
           planId: plan.id,
+          planTitle: plan.titre,
           actorId: user.id,
           actorName: user.nom,
           actorAvatarUrl: user.avatarUrl,
+          totalBoosts: plan.boostsCount + 1,
         });
-        const planOwner = plan.user;
-        if (planOwner.pushToken) {
-          await this.notifications.sendPushNotification(
-            planOwner.pushToken,
-            'Nouveau Boost ! 🚀',
-            `${user.nom} a boosté votre plan "${plan.titre}"`,
-            { planId: plan.id },
-          );
-        }
       }
 
       return { boosted: true };

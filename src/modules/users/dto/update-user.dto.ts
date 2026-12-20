@@ -1,4 +1,4 @@
-import { IsEnum, IsOptional, IsString, IsUrl, MaxLength } from 'class-validator';
+import { IsBoolean, IsEnum, IsOptional, IsString, IsUrl, MaxLength } from 'class-validator';
 import { Langue, Theme } from '@prisma/client';
 
 export class UpdateUserDto {
@@ -24,4 +24,8 @@ export class UpdateUserDto {
   @IsOptional()
   @MaxLength(80)
   ville?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  onboardingCompleted?: boolean;
 }

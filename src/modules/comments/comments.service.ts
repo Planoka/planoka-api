@@ -59,16 +59,6 @@ export class CommentsService {
         actorAvatarUrl: user.avatarUrl,
       });
 
-      // Envoi Push
-      if (planOwner.pushToken) {
-        await this.notifications.sendPushNotification(
-          planOwner.pushToken,
-          notificationTitle,
-          notificationBody,
-          { planId: plan.id },
-        );
-      }
-
       // Envoi Email
       if (planOwner.email) {
         const safeOwnerName = escapeHtml(planOwner.nom);

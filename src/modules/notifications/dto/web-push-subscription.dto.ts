@@ -1,18 +1,26 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsNotEmpty, IsString, IsUrl, MaxLength, ValidateNested } from 'class-validator';
+import {
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUrl,
+  MaxLength,
+  ValidateNested,
+} from 'class-validator';
 
 export class WebPushKeysDto {
   @ApiProperty()
   @IsString()
   @IsNotEmpty()
-  @MaxLength(256)
+  @MaxLength(512)
   p256dh!: string;
 
   @ApiProperty()
   @IsString()
   @IsNotEmpty()
-  @MaxLength(128)
+  @MaxLength(256)
   auth!: string;
 }
 
@@ -26,6 +34,17 @@ export class WebPushSubscriptionDto {
   @ValidateNested()
   @Type(() => WebPushKeysDto)
   keys!: WebPushKeysDto;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  @MaxLength(512)
+  userAgent?: string;
+
+  @ApiPropertyOptional({ enum: ['fr', 'en'] })
+  @IsIn(['fr', 'en'])
+  @IsOptional()
+  locale?: 'fr' | 'en';
 }
 
 export class WebPushUnsubscribeDto {

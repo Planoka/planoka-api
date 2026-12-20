@@ -5,6 +5,7 @@ import { Public } from '../auth/roles.decorator';
 import { SetInterestsDto } from './dto/set-interests.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { SetCategoryHiddenDto } from './dto/set-category-hidden.dto';
+import { RecordConsentDto } from './dto/record-consent.dto';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
 @ApiTags('users')
@@ -45,6 +46,14 @@ export class UsersController {
     return this.usersService.setMyInterests(user.clerkId, dto.categoryIds);
   }
 
+  @Post('me/consent')
+  recordMyConsent(
+    @CurrentUser() user: { clerkId: string },
+    @Body() dto: RecordConsentDto,
+  ) {
+    return this.usersService.recordConsent(user.clerkId, dto);
+  }
+
   @Patch('me/categories/:categoryId/hidden')
   setCategoryHidden(
     @CurrentUser() user: { clerkId: string },
@@ -71,5 +80,20 @@ export class UsersController {
     @CurrentUser() user?: { clerkId?: string },
   ) {
     return this.usersService.getPublicProfile(id, user?.clerkId);
+  }
+}
+
+@ApiTags('users')
+@ApiBearerAuth('Clerk JWT')
+@Controller('me')
+export class MeConsentController {
+  constructor(private readonly usersService: UsersService) {}
+
+  @Post('consent')
+  recordConsent(
+    @CurrentUser() user: { clerkId: string },
+    @Body() dto: RecordConsentDto,
+  ) {
+    return this.usersService.recordConsent(user.clerkId, dto);
   }
 }
