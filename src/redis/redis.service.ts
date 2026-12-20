@@ -29,6 +29,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   private connectionErrorLogged = false;
   private readonly adminQueueKey = 'queue:admin:database';
   private readonly adminQueueLeaseMs = 60_000;
+  private readonly inflightLoads = new Map<string, Promise<unknown>>();
 
   constructor(private configService: ConfigService) {}
 
@@ -176,6 +177,35 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       );
     }
     return result;
+  }
+
+  async getOrSet<T>(
+    key: string,
+    ttlSeconds: number,
+    loader: () => Promise<T>,
+  ): Promise<T> {
+    const cached = await this.get(key);
+    if (cached !== null && cached !== undefined) {
+      return cached as T;
+    }
+
+    const existing = this.inflightLoads.get(key);
+    if (existing) {
+      return existing as Promise<T>;
+    }
+
+    const promise = (async () => {
+      const value = await loader();
+      if (value !== null && value !== undefined) {
+        await this.set(key, value, ttlSeconds);
+      }
+      return value;
+    })().finally(() => {
+      this.inflightLoads.delete(key);
+    });
+
+    this.inflightLoads.set(key, promise);
+    return promise;
   }
 
   /**

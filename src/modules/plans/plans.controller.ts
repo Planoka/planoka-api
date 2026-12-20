@@ -4,6 +4,7 @@ import { CreatePlanDto } from './dto/create-plan.dto';
 import { UpdatePlanDto } from './dto/update-plan.dto';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Public } from '../auth/roles.decorator';
+import { PublicCache } from '../../common/decorators/public-cache.decorator';
 import { ApiBearerAuth, ApiTags, ApiQuery } from '@nestjs/swagger';
 
 @ApiTags('plans')
@@ -13,6 +14,7 @@ export class PlansController {
   constructor(private readonly plansService: PlansService) {}
 
   @Public()
+  @PublicCache(60, 300)
   @Get()
   @ApiQuery({ name: 'page', required: false })
   @ApiQuery({ name: 'limit', required: false })
@@ -47,6 +49,7 @@ export class PlansController {
   }
 
   @Public()
+  @PublicCache(60, 300)
   @Get('map-search')
   mapSearch(
     @Query() query: { q?: string; ville?: string; categoryId?: string; page?: number; limit?: number },
@@ -64,6 +67,7 @@ export class PlansController {
   }
 
   @Public()
+  @PublicCache(60, 300)
   @Get(':id')
   findOne(
     @Param('id') id: string,

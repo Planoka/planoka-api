@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import { FeedService } from './feed.service';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Public } from '../auth/roles.decorator';
+import { PublicCache } from '../../common/decorators/public-cache.decorator';
 import { ApiBearerAuth, ApiQuery, ApiTags } from '@nestjs/swagger';
 
 @ApiTags('feed')
@@ -40,6 +41,7 @@ export class FeedController {
 
   // Top boosts de la semaine — public (visiteurs non connectés)
   @Public()
+  @PublicCache(60, 300)
   @Get('top')
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'limit', required: false, example: 20 })

@@ -2,6 +2,7 @@ import { Controller, Get, Post, Body, Param, Patch, Delete } from '@nestjs/commo
 import { UsersService } from './users.service';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Public } from '../auth/roles.decorator';
+import { PublicCache } from '../../common/decorators/public-cache.decorator';
 import { SetInterestsDto } from './dto/set-interests.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { SetCategoryHiddenDto } from './dto/set-category-hidden.dto';
@@ -75,6 +76,7 @@ export class UsersController {
   // Profil public — doit être en DERNIER pour ne pas écraser les routes 'me/...'
   @Get(':id')
   @Public()
+  @PublicCache(60, 300)
   getPublicProfile(
     @Param('id') id: string,
     @CurrentUser() user?: { clerkId?: string },

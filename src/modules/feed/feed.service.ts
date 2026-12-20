@@ -516,20 +516,16 @@ export class FeedService {
     }
 
     const cacheKey = `feed:top_weekly:p${page}:l${limit}`;
-    const cached: unknown = await this.redis.get(cacheKey);
-    if (Array.isArray(cached)) {
-      return this.attachViewerState(cached as FeedPlan[], viewerClerkId);
-    }
-
     const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    const plans = await this.prisma.plan.findMany({
-      where: { status: 'ACTIVE', createdAt: { gte: since7d } },
-      skip: (page - 1) * limit,
-      take: limit,
-      include: feedPlanInclude,
-      orderBy: [{ boostsCount: 'desc' }, { createdAt: 'desc' }],
-    });
-    await this.redis.set(cacheKey, plans, 600);
+    const plans = await this.redis.getOrSet<FeedPlan[]>(cacheKey, 60, () =>
+      this.prisma.plan.findMany({
+        where: { status: 'ACTIVE', createdAt: { gte: since7d } },
+        skip: (page - 1) * limit,
+        take: limit,
+        include: feedPlanInclude,
+        orderBy: [{ boostsCount: 'desc' }, { createdAt: 'desc' }],
+      }),
+    );
     return this.attachViewerState(plans, viewerClerkId);
   }
 }
