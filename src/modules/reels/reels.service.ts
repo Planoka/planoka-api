@@ -100,23 +100,17 @@ export class ReelsService {
       throw new BadRequestException('page doit être un entier positif.');
     }
 
-    const user = await this.prisma.user.findFirst({
-      where: { OR: [{ clerkId }, { id: clerkId }] },
-      include: {
-        interests: true,
-        following: { select: { followingId: true } },
-        preferences: { where: { hidden: true }, select: { categoryId: true } },
-        affinities: { select: { categoryId: true, score: true } },
-      },
-    });
-    if (!user) throw new NotFoundException('Utilisateur introuvable');
-
     const sessionId = options.sessionId ?? randomUUID();
     if (!/^[\w-]{1,80}$/.test(sessionId)) {
       throw new BadRequestException('sessionId invalide.');
     }
 
-    const { version, settings } = await this.configuration.getConfiguration();
+    const [user, { version, settings }] = await Promise.all([
+      this.prisma.findUserByIdOrClerkId(clerkId),
+      this.configuration.getConfiguration(),
+    ]);
+    if (!user) throw new NotFoundException('Utilisateur introuvable');
+
     if (!settings.reelsEnabled) {
       return { sessionId, page, items: [] };
     }
@@ -130,31 +124,57 @@ export class ReelsService {
     if (cachedEntries?.length) {
       sessionEntries = cachedEntries;
     } else {
-      const seen = new Set(
-        await this.redis.getSetMembers(`feed:seen:${user.id}:${sessionId}`),
-      );
-      const persistedSeen = await this.prisma.userEvent.findMany({
-        where: {
-          userId: user.id,
-          sessionId,
-          eventType: { in: [EventType.IMPRESSION, EventType.VIEW] },
-        },
-        select: { planId: true },
-      });
+      const [
+        interests,
+        following,
+        preferences,
+        affinities,
+        redisSeen,
+        persistedSeen,
+        initialCandidates,
+      ] = await Promise.all([
+        this.prisma.userInterest.findMany({
+          where: { userId: user.id },
+          select: { categorieId: true },
+        }),
+        this.prisma.follow.findMany({
+          where: { followerId: user.id },
+          select: { followingId: true },
+        }),
+        this.prisma.userCategoryPreference.findMany({
+          where: { userId: user.id, hidden: true },
+          select: { categoryId: true },
+        }),
+        this.prisma.userCategoryAffinity.findMany({
+          where: { userId: user.id },
+          select: { categoryId: true, score: true },
+        }),
+        this.redis.getSetMembers(`feed:seen:${user.id}:${sessionId}`),
+        this.prisma.userEvent.findMany({
+          where: {
+            userId: user.id,
+            sessionId,
+            eventType: { in: [EventType.IMPRESSION, EventType.VIEW] },
+          },
+          select: { planId: true },
+        }),
+        this.prisma.plan.findMany({
+          where: {
+            status: 'ACTIVE',
+            showInReels: true,
+            reelFormat: { not: ReelFormat.NONE },
+            reelReadyAt: { not: null },
+            userId: { not: user.id },
+            media: { some: { processingStatus: MediaProcessingStatus.READY } },
+          },
+          orderBy: { reelReadyAt: 'desc' },
+          take: 250,
+          select: reelCandidateSelect,
+        }),
+      ]);
+      const seen = new Set(redisSeen);
       for (const event of persistedSeen) seen.add(event.planId);
-      let candidates: ReelCandidate[] = await this.prisma.plan.findMany({
-        where: {
-          status: 'ACTIVE',
-          showInReels: true,
-          reelFormat: { not: ReelFormat.NONE },
-          reelReadyAt: { not: null },
-          userId: { not: user.id },
-          media: { some: { processingStatus: MediaProcessingStatus.READY } },
-        },
-        orderBy: { reelReadyAt: 'desc' },
-        take: 250,
-        select: reelCandidateSelect,
-      });
+      let candidates: ReelCandidate[] = initialCandidates;
 
       // Fallback 1: include author's own ACTIVE reels if no other creators have reels
       if (candidates.length === 0) {
@@ -231,7 +251,14 @@ export class ReelsService {
       const { spaced, ranked, candidateCount } = measureSync(recordRankingTiming, () => {
         const ranked = this.rankCandidates(
           eligible,
-          user,
+          {
+            id: user.id,
+            ville: user.ville,
+            interests,
+            following,
+            preferences,
+            affinities,
+          },
           settings.reels.freshnessHalfLifeDays,
         );
         const pools: Record<FeedSource, ReelRanked[]> = {
@@ -282,31 +309,33 @@ export class ReelsService {
     }
 
     const entries = sessionEntries.slice((page - 1) * limit, page * limit);
-    const plans = await this.prisma.plan.findMany({
-      where: {
-        id: { in: entries.map((entry) => entry.id) },
-        status: 'ACTIVE',
-        showInReels: true,
-      },
-      include: reelPlanInclude,
-    });
-    const planById = new Map(plans.map((plan) => [plan.id, plan]));
-    const [favorites, boosts] = await Promise.all([
+    const entryIds = entries.map((entry) => entry.id);
+    const [plans, favorites, boosts] = await Promise.all([
+      this.prisma.plan.findMany({
+        relationLoadStrategy: 'join',
+        where: {
+          id: { in: entryIds },
+          status: 'ACTIVE',
+          showInReels: true,
+        },
+        include: reelPlanInclude,
+      }),
       this.prisma.favorite.findMany({
         where: {
           userId: user.id,
-          planId: { in: entries.map((entry) => entry.id) },
+          planId: { in: entryIds },
         },
         select: { planId: true },
       }),
       this.prisma.boost.findMany({
         where: {
           userId: user.id,
-          planId: { in: entries.map((entry) => entry.id) },
+          planId: { in: entryIds },
         },
         select: { planId: true },
       }),
     ]);
+    const planById = new Map(plans.map((plan) => [plan.id, plan]));
     const favoriteIds = new Set(favorites.map((row) => row.planId));
     const boostIds = new Set(boosts.map((row) => row.planId));
 

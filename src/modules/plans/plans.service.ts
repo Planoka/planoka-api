@@ -58,39 +58,47 @@ export class PlansService {
   private async attachViewerState<T extends { id: string }>(
     plans: T[],
     viewerClerkId?: string,
+    knownViewerId?: string,
   ): Promise<Array<T & { isBoosted?: boolean; isFavorited?: boolean; viewsCount: number }>> {
     if (plans.length === 0) return [];
     const planIds = plans.map((plan) => plan.id);
 
-    const viewRows = await this.prisma.userEvent.groupBy({
-      by: ['planId'],
-      where: { planId: { in: planIds }, eventType: 'VIEW' },
-      _count: { id: true },
-    });
-    const viewsByPlan = new Map(viewRows.map((row) => [row.planId, row._count.id]));
+    const resolvedViewerId =
+      knownViewerId ??
+      (viewerClerkId
+        ? (await this.prisma.findUserByIdOrClerkId(viewerClerkId))?.id
+        : undefined);
 
-    const viewer = viewerClerkId
-      ? await this.prisma.findUserByIdOrClerkId(viewerClerkId)
-      : null;
-
-    if (!viewer) {
+    if (!resolvedViewerId) {
+      const viewRows = await this.prisma.userEvent.groupBy({
+        by: ['planId'],
+        where: { planId: { in: planIds }, eventType: 'VIEW' },
+        _count: { id: true },
+      });
+      const viewsByPlan = new Map(viewRows.map((row) => [row.planId, row._count.id]));
       return plans.map((plan) => ({
         ...plan,
         viewsCount: viewsByPlan.get(plan.id) ?? 0,
       }));
     }
 
-    const [boosts, favorites] = await Promise.all([
+    const [viewRows, boosts, favorites] = await Promise.all([
+      this.prisma.userEvent.groupBy({
+        by: ['planId'],
+        where: { planId: { in: planIds }, eventType: 'VIEW' },
+        _count: { id: true },
+      }),
       this.prisma.boost.findMany({
-        where: { userId: viewer.id, planId: { in: planIds } },
+        where: { userId: resolvedViewerId, planId: { in: planIds } },
         select: { planId: true },
       }),
       this.prisma.favorite.findMany({
-        where: { userId: viewer.id, planId: { in: planIds } },
+        where: { userId: resolvedViewerId, planId: { in: planIds } },
         select: { planId: true },
       }),
     ]);
 
+    const viewsByPlan = new Map(viewRows.map((row) => [row.planId, row._count.id]));
     const boostedSet = new Set(boosts.map((b) => b.planId));
     const favoritedSet = new Set(favorites.map((f) => f.planId));
 
@@ -271,26 +279,27 @@ export class PlansService {
   }
 
   async findOne(id: string, clerkId?: string) {
-    const plan = await this.prisma.plan.findUnique({
-      where: { id },
-      include: {
-        media: { orderBy: { position: 'asc' } },
-        categories: true,
-        user: { select: { id: true, nom: true, avatarUrl: true } },
-        _count: { select: { favorites: true, comments: true, boosts: true } },
-      },
-    });
+    const [plan, viewer] = await Promise.all([
+      this.prisma.plan.findUnique({
+        relationLoadStrategy: 'join',
+        where: { id },
+        include: {
+          media: { orderBy: { position: 'asc' } },
+          categories: true,
+          user: { select: { id: true, nom: true, avatarUrl: true } },
+          _count: { select: { favorites: true, comments: true, boosts: true } },
+        },
+      }),
+      clerkId ? this.prisma.findUserByIdOrClerkId(clerkId) : Promise.resolve(null),
+    ]);
 
     if (!plan) throw new NotFoundException('Plan introuvable');
     if (plan.status !== 'ACTIVE') {
-      const viewer = clerkId
-        ? await this.prisma.findUserByIdOrClerkId(clerkId)
-        : null;
       if (!viewer || (plan.userId !== viewer.id && viewer.role !== 'ADMIN' && viewer.role !== 'MODERATOR')) {
         throw new NotFoundException('Plan introuvable');
       }
     }
-    const [enriched] = await this.attachViewerState([plan], clerkId);
+    const [enriched] = await this.attachViewerState([plan], clerkId, viewer?.id);
     return enriched;
   }
 

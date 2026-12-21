@@ -97,64 +97,64 @@ export class UsersService {
   }
 
   async getPublicProfile(userId: string, viewerClerkId?: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: {
-        id: true,
-        nom: true,
-        avatarUrl: true,
-        ville: true,
-        createdAt: true,
-        _count: {
-          select: {
-            plans: { where: { status: 'ACTIVE' } },
-            followers: true,
-            following: true,
+    const [user, viewer] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true,
+          nom: true,
+          avatarUrl: true,
+          ville: true,
+          createdAt: true,
+          _count: {
+            select: {
+              plans: { where: { status: 'ACTIVE' } },
+              followers: true,
+              following: true,
+            },
           },
         },
-      },
-    });
+      }),
+      viewerClerkId ? this.prisma.findUserByIdOrClerkId(viewerClerkId) : Promise.resolve(null),
+    ]);
 
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
-    let isFollowing = false;
-    let isOwnProfile = false;
-    let plansCount = user._count.plans;
-
-    if (viewerClerkId) {
-      const viewer = await this.prisma.findUserByIdOrClerkId(viewerClerkId);
-      if (viewer) {
-        isOwnProfile = viewer.id === userId;
-        if (isOwnProfile) {
-          plansCount = await this.prisma.plan.count({
+    const isOwnProfile = Boolean(viewer && viewer.id === userId);
+    const [ownPlansCount, followRow, plans] = await Promise.all([
+      isOwnProfile
+        ? this.prisma.plan.count({
             where: {
               userId: user.id,
               status: { in: ['ACTIVE', 'PENDING', 'REJECTED'] },
             },
-          });
-        } else {
-          const follow = await this.prisma.follow.findUnique({
+          })
+        : Promise.resolve(null),
+      viewer && !isOwnProfile
+        ? this.prisma.follow.findUnique({
             where: { followerId_followingId: { followerId: viewer.id, followingId: userId } },
-          });
-          isFollowing = !!follow;
-        }
-      }
-    }
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+      this.prisma.plan.findMany({
+        relationLoadStrategy: 'join',
+        where: {
+          userId: user.id,
+          status: isOwnProfile ? { in: ['ACTIVE', 'PENDING', 'REJECTED'] } : 'ACTIVE',
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+        include: {
+          media: { orderBy: { position: 'asc' } },
+          categories: true,
+          user: { select: { id: true, nom: true, avatarUrl: true } },
+          _count: { select: { favorites: true, comments: true, boosts: true } },
+        },
+      }),
+    ]);
 
-    const plans = await this.prisma.plan.findMany({
-      where: {
-        userId: user.id,
-        status: isOwnProfile ? { in: ['ACTIVE', 'PENDING', 'REJECTED'] } : 'ACTIVE',
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-      include: {
-        media: { orderBy: { position: 'asc' } },
-        categories: true,
-        user: { select: { id: true, nom: true, avatarUrl: true } },
-        _count: { select: { favorites: true, comments: true, boosts: true } },
-      },
-    });
+    const plansCount = ownPlansCount ?? user._count.plans;
+    const isFollowing = Boolean(followRow);
 
     const planIds = plans.map((p) => p.id);
     const viewRows = planIds.length

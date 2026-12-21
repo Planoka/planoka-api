@@ -84,30 +84,29 @@ export class FeedService {
       throw new BadRequestException('sessionId invalide.');
     }
 
-    const user = await this.prisma.user.findFirst({
-      where: { OR: [{ clerkId }, { id: clerkId }] },
-      include: {
-        interests: true,
-        following: { select: { followingId: true } },
-        preferences: { where: { hidden: true }, select: { categoryId: true } },
-        affinities: { select: { categoryId: true, score: true } },
-      },
-    });
+    const [user, { version, settings }, revision] = await Promise.all([
+      this.prisma.findUserByIdOrClerkId(clerkId),
+      this.configuration.getConfiguration(),
+      this.redis.getFeedRevision(),
+    ]);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
-    const { version, settings } = await this.configuration.getConfiguration();
     if (!settings.enabled) {
+      const interests = await this.prisma.userInterest.findMany({
+        where: { userId: user.id },
+        select: { categorieId: true },
+      });
       const legacyPlans = await this.getLegacyRecommended(
         clerkId,
         user.ville,
-        user.interests,
+        interests,
       );
       return {
         sessionId,
-        plans: await this.attachViewerState(legacyPlans, user.id),
+        plans: await this.attachViewerState(legacyPlans, user.id, user.id),
       };
     }
-    const revision = await this.redis.getFeedRevision();
+
     const sessionKey = `feed:session:v2:${user.id}:${sessionId}:limit:${limit}:revision:${revision}:config:${version}`;
     const cachedSession = (await this.redis.get(sessionKey)) as
       | PageEntry[]
@@ -117,20 +116,51 @@ export class FeedService {
     if (cachedSession?.length) {
       sessionEntries = cachedSession;
     } else {
-      const seen = new Set(
-        await this.redis.getSetMembers(`feed:seen:${user.id}:${sessionId}`),
-      );
-      const persistedSeen = await this.prisma.userEvent.findMany({
-        where: {
-          userId: user.id,
-          sessionId,
-          eventType: { in: [EventType.IMPRESSION, EventType.VIEW] },
-        },
-        select: { planId: true },
-      });
+      const [
+        interests,
+        following,
+        preferences,
+        affinities,
+        redisSeen,
+        persistedSeen,
+      ] = await Promise.all([
+        this.prisma.userInterest.findMany({
+          where: { userId: user.id },
+          select: { categorieId: true },
+        }),
+        this.prisma.follow.findMany({
+          where: { followerId: user.id },
+          select: { followingId: true },
+        }),
+        this.prisma.userCategoryPreference.findMany({
+          where: { userId: user.id, hidden: true },
+          select: { categoryId: true },
+        }),
+        this.prisma.userCategoryAffinity.findMany({
+          where: { userId: user.id },
+          select: { categoryId: true, score: true },
+        }),
+        this.redis.getSetMembers(`feed:seen:${user.id}:${sessionId}`),
+        this.prisma.userEvent.findMany({
+          where: {
+            userId: user.id,
+            sessionId,
+            eventType: { in: [EventType.IMPRESSION, EventType.VIEW] },
+          },
+          select: { planId: true },
+        }),
+      ]);
+      const seen = new Set(redisSeen);
       for (const event of persistedSeen) seen.add(event.planId);
       const pools = await this.getCandidatePools(
-        user,
+        {
+          id: user.id,
+          ville: user.ville,
+          interests,
+          following,
+          preferences,
+          affinities,
+        },
         seen,
         revision,
         version,
@@ -184,6 +214,7 @@ export class FeedService {
     const entries = sessionEntries.slice((page - 1) * limit, page * limit);
 
     const plans = await this.prisma.plan.findMany({
+      relationLoadStrategy: 'join',
       where: {
         id: { in: entries.map((entry) => entry.id) },
         status: 'ACTIVE',
@@ -195,7 +226,7 @@ export class FeedService {
       const plan = byId.get(entry.id);
       return plan ? [{ ...plan, source: entry.source }] : [];
     });
-    const enriched = await this.attachViewerState(ordered, user.id);
+    const enriched = await this.attachViewerState(ordered, user.id, user.id);
     return {
       sessionId,
       plans: enriched,
@@ -479,6 +510,7 @@ export class FeedService {
   private async attachViewerState<T extends { id: string }>(
     plans: T[],
     viewerIdOrClerkId?: string,
+    knownViewerId?: string,
   ): Promise<
     Array<
       T & { isBoosted?: boolean; isFavorited?: boolean; viewsCount: number }
@@ -487,37 +519,46 @@ export class FeedService {
     if (plans.length === 0) return [];
     const planIds = plans.map((plan) => plan.id);
 
-    const viewRows = await this.prisma.userEvent.groupBy({
-      by: ['planId'],
-      where: { planId: { in: planIds }, eventType: EventType.VIEW },
-      _count: { id: true },
-    });
-    const viewsByPlan = new Map(
-      viewRows.map((row) => [row.planId, row._count.id]),
-    );
+    const resolvedViewerId =
+      knownViewerId ??
+      (viewerIdOrClerkId
+        ? (await this.prisma.findUserByIdOrClerkId(viewerIdOrClerkId))?.id
+        : undefined);
 
-    const viewer = viewerIdOrClerkId
-      ? await this.prisma.findUserByIdOrClerkId(viewerIdOrClerkId)
-      : null;
-
-    if (!viewer) {
+    if (!resolvedViewerId) {
+      const viewRows = await this.prisma.userEvent.groupBy({
+        by: ['planId'],
+        where: { planId: { in: planIds }, eventType: EventType.VIEW },
+        _count: { id: true },
+      });
+      const viewsByPlan = new Map(
+        viewRows.map((row) => [row.planId, row._count.id]),
+      );
       return plans.map((plan) => ({
         ...plan,
         viewsCount: viewsByPlan.get(plan.id) ?? 0,
       }));
     }
 
-    const [boosts, favorites] = await Promise.all([
+    const [viewRows, boosts, favorites] = await Promise.all([
+      this.prisma.userEvent.groupBy({
+        by: ['planId'],
+        where: { planId: { in: planIds }, eventType: EventType.VIEW },
+        _count: { id: true },
+      }),
       this.prisma.boost.findMany({
-        where: { userId: viewer.id, planId: { in: planIds } },
+        where: { userId: resolvedViewerId, planId: { in: planIds } },
         select: { planId: true },
       }),
       this.prisma.favorite.findMany({
-        where: { userId: viewer.id, planId: { in: planIds } },
+        where: { userId: resolvedViewerId, planId: { in: planIds } },
         select: { planId: true },
       }),
     ]);
 
+    const viewsByPlan = new Map(
+      viewRows.map((row) => [row.planId, row._count.id]),
+    );
     const boostedSet = new Set(boosts.map((b) => b.planId));
     const favoritedSet = new Set(favorites.map((f) => f.planId));
 

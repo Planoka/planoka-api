@@ -1,5 +1,6 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["relationJoins"]
 }
 
 datasource db {
@@ -216,7 +217,9 @@ model Plan {
   @@index([status, boostsCount(sort: Desc), createdAt(sort: Desc)])
   @@index([status, reelFormat, reelReadyAt])
   @@index([userId])
+  @@index([userId, createdAt(sort: Desc)])
   @@index([ville])
+  @@index([ville, createdAt(sort: Desc)])
   @@index([latitude, longitude])
   @@map("plans")
 }
@@ -231,6 +234,8 @@ model Boost {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([planId, userId])
+  @@index([planId])
+  @@index([userId, planId])
   @@index([userId, createdAt(sort: Desc)])
   @@map("boosts")
 }
@@ -245,6 +250,7 @@ model Favorite {
   plan Plan @relation(fields: [planId], references: [id], onDelete: Cascade)
 
   @@unique([userId, planId])
+  @@index([planId])
   @@index([userId, createdAt(sort: Desc)])
   @@map("favorites")
 }
@@ -264,6 +270,7 @@ model Comment {
   replies Comment[] @relation("CommentReplies")
 
   @@index([planId])
+  @@index([planId, createdAt(sort: Desc)])
   @@map("comments")
 }
 
