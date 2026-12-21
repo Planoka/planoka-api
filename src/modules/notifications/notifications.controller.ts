@@ -29,13 +29,17 @@ export class NotificationsController {
 
   @Public()
   @Get('vapid-public-key')
-  @ApiOperation({ summary: 'Récupérer la clé publique VAPID pour les notifications Web Push' })
+  @ApiOperation({
+    summary: 'Récupérer la clé publique VAPID pour les notifications Web Push',
+  })
   getVapidPublicKey() {
     return this.notificationsService.getVapidPublicKey();
   }
 
   @Post('push/subscribe')
-  @ApiOperation({ summary: 'Enregistrer un abonnement Web Push pour l’appareil courant' })
+  @ApiOperation({
+    summary: 'Enregistrer un abonnement Web Push pour l’appareil courant',
+  })
   subscribeWebPush(
     @CurrentUser() user: { clerkId: string },
     @Body() dto: WebPushSubscriptionDto,
@@ -44,16 +48,24 @@ export class NotificationsController {
   }
 
   @Post('push/unsubscribe')
-  @ApiOperation({ summary: 'Supprimer un abonnement Web Push pour l’appareil courant' })
+  @ApiOperation({
+    summary: 'Supprimer un abonnement Web Push pour l’appareil courant',
+  })
   unsubscribeWebPush(
     @CurrentUser() user: { clerkId: string },
     @Body() dto: WebPushUnsubscribeDto,
   ) {
-    return this.notificationsService.unsubscribeWebPush(user.clerkId, dto.endpoint);
+    return this.notificationsService.unsubscribeWebPush(
+      user.clerkId,
+      dto.endpoint,
+    );
   }
 
   @Get()
-  @ApiOperation({ summary: 'Lister les notifications de l’utilisateur connecté (pagination curseur)' })
+  @ApiOperation({
+    summary:
+      'Lister les notifications de l’utilisateur connecté (pagination curseur)',
+  })
   findAll(
     @CurrentUser() user: { clerkId: string },
     @Query('cursor') cursor?: string,
@@ -72,7 +84,9 @@ export class NotificationsController {
   }
 
   @Patch('read')
-  @ApiOperation({ summary: 'Marquer des notifications (ids ou toutes) comme lues' })
+  @ApiOperation({
+    summary: 'Marquer des notifications (ids ou toutes) comme lues',
+  })
   markRead(
     @CurrentUser() user: { clerkId: string },
     @Body() dto: MarkNotificationsReadDto,
@@ -111,14 +125,19 @@ export class NotificationsController {
   }
 
   @Post('test')
-  @ApiOperation({ summary: 'Envoyer une notification push de test à l’utilisateur connecté' })
+  @ApiOperation({
+    summary: 'Envoyer une notification push de test à l’utilisateur connecté',
+  })
   sendTestPush(@CurrentUser() user: { clerkId: string }) {
     return this.notificationsService.sendTestPush(user.clerkId);
   }
 
   @Public()
   @Get('cron/flush-quiet-hours')
-  @ApiOperation({ summary: 'Vercel Cron : envoyer les notifications push mises en attente la nuit' })
+  @ApiOperation({
+    summary:
+      'Vercel Cron : envoyer les notifications push mises en attente la nuit',
+  })
   flushQuietHours(@Headers('authorization') authHeader?: string) {
     const cronSecret = process.env.CRON_SECRET?.trim();
     if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
@@ -149,6 +168,9 @@ export class PushController {
     @CurrentUser() user: { clerkId: string },
     @Body() dto: WebPushUnsubscribeDto,
   ) {
-    return this.notificationsService.unsubscribeWebPush(user.clerkId, dto.endpoint);
+    return this.notificationsService.unsubscribeWebPush(
+      user.clerkId,
+      dto.endpoint,
+    );
   }
 }

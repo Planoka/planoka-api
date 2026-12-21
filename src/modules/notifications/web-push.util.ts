@@ -24,7 +24,9 @@ export interface WebPushPayload {
   unreadCount?: number;
 }
 
-const nativeImport = new Function('specifier', 'return import(specifier)') as <T>(
+const nativeImport = new Function('specifier', 'return import(specifier)') as <
+  T,
+>(
   specifier: string,
 ) => Promise<T>;
 
@@ -32,9 +34,9 @@ let cachedWebPush: typeof WebPushType | null = null;
 
 async function getWebPush(): Promise<typeof WebPushType> {
   if (!cachedWebPush) {
-    const mod = await nativeImport<{ default?: typeof WebPushType } & typeof WebPushType>(
-      'web-push',
-    );
+    const mod = await nativeImport<
+      { default?: typeof WebPushType } & typeof WebPushType
+    >('web-push');
     cachedWebPush = mod.default ?? mod;
   }
   return cachedWebPush;

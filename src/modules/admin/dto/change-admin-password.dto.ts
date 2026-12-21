@@ -9,7 +9,9 @@ export class ChangeAdminPasswordDto {
 
   @ApiProperty({ description: 'Nouveau mot de passe (min 8 caractères)' })
   @IsString()
-  @MinLength(8, { message: 'Le nouveau mot de passe doit contenir au moins 8 caractères.' })
+  @MinLength(8, {
+    message: 'Le nouveau mot de passe doit contenir au moins 8 caractères.',
+  })
   @MaxLength(128)
   newPassword!: string;
 }

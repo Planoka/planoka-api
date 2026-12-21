@@ -13,7 +13,10 @@ describe('FeedFanoutService', () => {
 
   it('is disabled by default and enabled when FEED_FANOUT=true', () => {
     delete process.env.FEED_FANOUT;
-    const service = new FeedFanoutService({} as PrismaService, {} as RedisService);
+    const service = new FeedFanoutService(
+      {} as PrismaService,
+      {} as RedisService,
+    );
     expect(service.isEnabled()).toBe(false);
 
     process.env.FEED_FANOUT = 'true';
@@ -25,8 +28,18 @@ describe('FeedFanoutService', () => {
     const prisma = {
       userFeedItem: {
         findMany: jest.fn().mockResolvedValue([
-          { userId: 'u1', planId: 'p-follow', pool: UserFeedPool.FOLLOWING, score: 10 },
-          { userId: 'u1', planId: 'p-interest', pool: UserFeedPool.INTEREST, score: 8 },
+          {
+            userId: 'u1',
+            planId: 'p-follow',
+            pool: UserFeedPool.FOLLOWING,
+            score: 10,
+          },
+          {
+            userId: 'u1',
+            planId: 'p-interest',
+            pool: UserFeedPool.INTEREST,
+            score: 8,
+          },
         ]),
       },
       planCard: {
@@ -73,7 +86,12 @@ describe('FeedFanoutService', () => {
 
     const service = new FeedFanoutService(prisma, redis);
     const pools = await service.getPoolsForUser(
-      { id: 'u1', ville: 'Yaoundé', interests: [{ categorieId: 'c1' }], following: [{ followingId: 'a1' }] },
+      {
+        id: 'u1',
+        ville: 'Yaoundé',
+        interests: [{ categorieId: 'c1' }],
+        following: [{ followingId: 'a1' }],
+      },
       new Set(),
     );
 

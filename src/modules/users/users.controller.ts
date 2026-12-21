@@ -1,4 +1,13 @@
-import { Controller, Get, Post, Body, Param, Patch, Delete, Query } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Param,
+  Patch,
+  Delete,
+  Query,
+} from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Public } from '../auth/roles.decorator';
@@ -68,7 +77,11 @@ export class UsersController {
     @Param('categoryId') categoryId: string,
     @Body() dto: SetCategoryHiddenDto,
   ) {
-    return this.usersService.setCategoryHidden(user.clerkId, categoryId, dto.hidden);
+    return this.usersService.setCategoryHidden(
+      user.clerkId,
+      categoryId,
+      dto.hidden,
+    );
   }
 
   // ── Follow / Unfollow ──────────────────────────────────────────

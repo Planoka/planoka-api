@@ -3,7 +3,13 @@ import { AdminService } from './admin.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtService } from '@nestjs/jwt';
 import { AuthRateLimiterService } from './auth-rate-limiter.service';
-import { UnauthorizedException, ForbiddenException, ConflictException, BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  UnauthorizedException,
+  ForbiddenException,
+  ConflictException,
+  BadRequestException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Role } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 
@@ -230,7 +236,10 @@ describe('AdminService', () => {
       prisma.user.findUnique.mockResolvedValue(mockNormalUser);
       prisma.user.delete.mockResolvedValue(mockNormalUser);
 
-      const result = await service.deleteUser(mockNormalUser.id, mockAdminUser.id);
+      const result = await service.deleteUser(
+        mockNormalUser.id,
+        mockAdminUser.id,
+      );
       expect(result.success).toBe(true);
     });
 

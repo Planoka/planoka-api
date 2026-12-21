@@ -1,4 +1,9 @@
-import { Injectable, NestMiddleware, HttpException, HttpStatus } from '@nestjs/common';
+import {
+  Injectable,
+  NestMiddleware,
+  HttpException,
+  HttpStatus,
+} from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import { RedisService } from '../../redis/redis.service';
 
@@ -6,7 +11,9 @@ import { RedisService } from '../../redis/redis.service';
 export class RateLimitMiddleware implements NestMiddleware {
   constructor(private readonly redis: RedisService) {}
 
-  private resolveRule(req: Request): { bucket: string; max: number; windowSec: number } | null {
+  private resolveRule(
+    req: Request,
+  ): { bucket: string; max: number; windowSec: number } | null {
     const path = req.path || req.originalUrl || '';
     const method = req.method.toUpperCase();
 
@@ -27,7 +34,10 @@ export class RateLimitMiddleware implements NestMiddleware {
     if (path.includes('/search') && method === 'GET') {
       return { bucket: 'search', max: 60, windowSec: 60 };
     }
-    if ((path.includes('/events') || path.includes('/reels/events')) && method === 'POST') {
+    if (
+      (path.includes('/events') || path.includes('/reels/events')) &&
+      method === 'POST'
+    ) {
       return { bucket: 'events', max: 120, windowSec: 60 };
     }
     if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(method)) {

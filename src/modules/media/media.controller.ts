@@ -34,19 +34,25 @@ function hasValidMediaSignature(file: Express.Multer.File): boolean {
     return header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
   }
   if (mimeType === 'image/png') {
-    return header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    return header
+      .subarray(0, 8)
+      .equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   }
   if (mimeType === 'image/gif') {
     const signature = header.subarray(0, 6).toString('ascii');
     return signature === 'GIF87a' || signature === 'GIF89a';
   }
   if (mimeType === 'image/webp') {
-    return header.subarray(0, 4).toString('ascii') === 'RIFF' &&
-      header.subarray(8, 12).toString('ascii') === 'WEBP';
+    return (
+      header.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      header.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
   }
   if (mimeType.startsWith('image/') || mimeType.startsWith('video/')) {
-    return header.subarray(4, 8).toString('ascii') === 'ftyp' ||
-      header.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+    return (
+      header.subarray(4, 8).toString('ascii') === 'ftyp' ||
+      header.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
+    );
   }
   return false;
 }
@@ -63,7 +69,10 @@ export class MediaController {
       limits: { fileSize: 100 * 1024 * 1024, files: 1 },
       fileFilter: (_request, file, callback) => {
         if (!allowedMimeTypes.has(file.mimetype.toLowerCase())) {
-          callback(new BadRequestException('Type de fichier non pris en charge'), false);
+          callback(
+            new BadRequestException('Type de fichier non pris en charge'),
+            false,
+          );
           return;
         }
         callback(null, true);
@@ -78,7 +87,9 @@ export class MediaController {
       throw new BadRequestException('Aucun fichier fourni');
     }
     if (!hasValidMediaSignature(file)) {
-      throw new BadRequestException('Le contenu du fichier ne correspond pas à son type déclaré');
+      throw new BadRequestException(
+        'Le contenu du fichier ne correspond pas à son type déclaré',
+      );
     }
 
     return this.mediaService.uploadMedia(file, user.clerkId);
@@ -89,7 +100,10 @@ export class MediaController {
     @Body() body: UploadSignatureDto,
     @CurrentUser() user: { clerkId: string },
   ) {
-    return this.mediaService.getUploadSignature(user.clerkId, body?.resourceType ?? 'image');
+    return this.mediaService.getUploadSignature(
+      user.clerkId,
+      body?.resourceType ?? 'image',
+    );
   }
 
   @Post('delete')

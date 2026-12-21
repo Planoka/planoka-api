@@ -20,13 +20,28 @@ describe('AdminController', () => {
         accessToken: 'mock-jwt-token',
         user: { id: 'admin-1', email: 'admin@planoka.com', role: Role.ADMIN },
       }),
-      getMe: jest.fn().mockResolvedValue({ id: 'admin-1', email: 'admin@planoka.com', role: Role.ADMIN }),
-      createUser: jest.fn().mockResolvedValue({ id: 'new-user', email: 'new@planoka.com', role: Role.USER }),
-      getUsers: jest.fn().mockResolvedValue({ data: [], meta: { total: 0, page: 1, limit: 20, lastPage: 1 } }),
+      getMe: jest.fn().mockResolvedValue({
+        id: 'admin-1',
+        email: 'admin@planoka.com',
+        role: Role.ADMIN,
+      }),
+      createUser: jest.fn().mockResolvedValue({
+        id: 'new-user',
+        email: 'new@planoka.com',
+        role: Role.USER,
+      }),
+      getUsers: jest.fn().mockResolvedValue({
+        data: [],
+        meta: { total: 0, page: 1, limit: 20, lastPage: 1 },
+      }),
       getUserById: jest.fn().mockResolvedValue({ id: 'user-1' }),
-      assignRole: jest.fn().mockResolvedValue({ id: 'user-1', role: Role.MODERATOR }),
+      assignRole: jest
+        .fn()
+        .mockResolvedValue({ id: 'user-1', role: Role.MODERATOR }),
       updateUser: jest.fn().mockResolvedValue({ id: 'user-1', nom: 'Updated' }),
-      deleteUser: jest.fn().mockResolvedValue({ success: true, message: 'Deleted' }),
+      deleteUser: jest
+        .fn()
+        .mockResolvedValue({ success: true, message: 'Deleted' }),
       getStats: jest.fn().mockResolvedValue({ users: 10, plans: 5 }),
       getDailyStats: jest.fn().mockResolvedValue([]),
       getGeoStats: jest.fn().mockResolvedValue([]),
@@ -96,9 +111,17 @@ describe('AdminController', () => {
 
   it('should assign role to user', async () => {
     const admin: any = { id: 'admin-1', role: Role.ADMIN };
-    const res = await controller.assignRole('user-1', { role: Role.MODERATOR }, admin);
+    const res = await controller.assignRole(
+      'user-1',
+      { role: Role.MODERATOR },
+      admin,
+    );
     expect(res.role).toBe(Role.MODERATOR);
-    expect(adminService.assignRole).toHaveBeenCalledWith('user-1', { role: Role.MODERATOR }, 'admin-1');
+    expect(adminService.assignRole).toHaveBeenCalledWith(
+      'user-1',
+      { role: Role.MODERATOR },
+      'admin-1',
+    );
   });
 
   it('should delete user', async () => {

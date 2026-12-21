@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { CreateEventDto } from './dto/create-event.dto';
@@ -23,12 +27,21 @@ export class EventsService {
       throw new NotFoundException('Plan introuvable');
     }
 
-    if (dto.watchMs !== undefined && dto.durationMs !== undefined && dto.watchMs > dto.durationMs) {
+    if (
+      dto.watchMs !== undefined &&
+      dto.durationMs !== undefined &&
+      dto.watchMs > dto.durationMs
+    ) {
       throw new BadRequestException('watchMs ne peut pas dépasser durationMs.');
     }
     if (dto.clientEventId) {
       const existing = await this.prisma.userEvent.findUnique({
-        where: { userId_clientEventId: { userId: user.id, clientEventId: dto.clientEventId } },
+        where: {
+          userId_clientEventId: {
+            userId: user.id,
+            clientEventId: dto.clientEventId,
+          },
+        },
       });
       if (existing) return existing;
     }

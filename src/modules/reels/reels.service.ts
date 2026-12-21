@@ -146,7 +146,10 @@ export class ReelsService {
 
     if (cachedEntries?.length) {
       sessionEntries = cachedEntries;
-    } else if (cachedSnapshot?.entries?.length && cachedSnapshot.version === version) {
+    } else if (
+      cachedSnapshot?.entries?.length &&
+      cachedSnapshot.version === version
+    ) {
       sessionEntries = cachedSnapshot.entries;
       await this.redis.set(sessionKey, sessionEntries, SESSION_TTL_SECONDS);
     } else {
@@ -274,53 +277,57 @@ export class ReelsService {
             launchByPlan.get(plan.id)?.status !== ReelLaunchStatus.STOPPED,
         );
       }
-      const { spaced, ranked, candidateCount } = measureSync(recordRankingTiming, () => {
-        const ranked = this.rankCandidates(
-          eligible,
-          {
-            id: user.id,
-            ville: user.ville,
-            interests,
-            following,
-            preferences,
-            affinities,
-          },
-          settings.reels.freshnessHalfLifeDays,
-        );
-        const pools: Record<FeedSource, ReelRanked[]> = {
-          [FeedSource.INTEREST]: [],
-          [FeedSource.FOLLOWING]: [],
-          [FeedSource.DISCOVERY]: [],
-        };
-        for (const candidate of ranked) pools[candidate.source].push(candidate);
+      const { spaced, ranked, candidateCount } = measureSync(
+        recordRankingTiming,
+        () => {
+          const ranked = this.rankCandidates(
+            eligible,
+            {
+              id: user.id,
+              ville: user.ville,
+              interests,
+              following,
+              preferences,
+              affinities,
+            },
+            settings.reels.freshnessHalfLifeDays,
+          );
+          const pools: Record<FeedSource, ReelRanked[]> = {
+            [FeedSource.INTEREST]: [],
+            [FeedSource.FOLLOWING]: [],
+            [FeedSource.DISCOVERY]: [],
+          };
+          for (const candidate of ranked)
+            pools[candidate.source].push(candidate);
 
-        const candidateCount = Object.values(pools).reduce(
-          (total, pool) => total + pool.length,
-          0,
-        );
-        const mixedIds = composeFeedPage(
-          pools,
-          candidateCount,
-          {
-            interestRatio: settings.reels.interestRatio,
-            followingRatio: settings.reels.followingRatio,
-            discoveryRatio: settings.reels.discoveryRatio,
-          },
-          `${user.id}:${sessionId}`,
-        );
-        const rankedById = new Map(
-          ranked.map((candidate) => [candidate.id, candidate]),
-        );
-        const mixed = mixedIds.flatMap((candidate) => {
-          const rankedCandidate = rankedById.get(candidate.id);
-          return rankedCandidate ? [rankedCandidate] : [];
-        });
-        return {
-          spaced: this.spaceAuthors(mixed, candidateCount),
-          ranked,
-          candidateCount,
-        };
-      });
+          const candidateCount = Object.values(pools).reduce(
+            (total, pool) => total + pool.length,
+            0,
+          );
+          const mixedIds = composeFeedPage(
+            pools,
+            candidateCount,
+            {
+              interestRatio: settings.reels.interestRatio,
+              followingRatio: settings.reels.followingRatio,
+              discoveryRatio: settings.reels.discoveryRatio,
+            },
+            `${user.id}:${sessionId}`,
+          );
+          const rankedById = new Map(
+            ranked.map((candidate) => [candidate.id, candidate]),
+          );
+          const mixed = mixedIds.flatMap((candidate) => {
+            const rankedCandidate = rankedById.get(candidate.id);
+            return rankedCandidate ? [rankedCandidate] : [];
+          });
+          return {
+            spaced: this.spaceAuthors(mixed, candidateCount),
+            ranked,
+            candidateCount,
+          };
+        },
+      );
       const balanced = this.enforceFormatQuotas(
         spaced,
         ranked,

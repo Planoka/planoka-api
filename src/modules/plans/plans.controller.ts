@@ -1,4 +1,13 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+  Query,
+} from '@nestjs/common';
 import { PlansService } from './plans.service';
 import { CreatePlanDto } from './dto/create-plan.dto';
 import { UpdatePlanDto } from './dto/update-plan.dto';
@@ -20,9 +29,21 @@ export class PlansController {
   @ApiQuery({ name: 'limit', required: false })
   @ApiQuery({ name: 'categoryId', required: false })
   @ApiQuery({ name: 'ville', required: false })
-  @ApiQuery({ name: 'userId', required: false, description: 'Filter plans by creator (backend DB user id)' })
-  @ApiQuery({ name: 'favoritedBy', required: false, description: 'Filter plans favorited by this user id' })
-  @ApiQuery({ name: 'boostedBy', required: false, description: 'Filter plans boosted by this user id' })
+  @ApiQuery({
+    name: 'userId',
+    required: false,
+    description: 'Filter plans by creator (backend DB user id)',
+  })
+  @ApiQuery({
+    name: 'favoritedBy',
+    required: false,
+    description: 'Filter plans favorited by this user id',
+  })
+  @ApiQuery({
+    name: 'boostedBy',
+    required: false,
+    description: 'Filter plans boosted by this user id',
+  })
   @ApiQuery({ name: 'search', required: false })
   findAll(
     @Query('cursor') cursor?: string,
@@ -52,7 +73,14 @@ export class PlansController {
   @PublicCache(60, 300)
   @Get('map-search')
   mapSearch(
-    @Query() query: { q?: string; ville?: string; categoryId?: string; cursor?: string; limit?: number },
+    @Query()
+    query: {
+      q?: string;
+      ville?: string;
+      categoryId?: string;
+      cursor?: string;
+      limit?: number;
+    },
     @CurrentUser() user?: { clerkId?: string },
   ) {
     return this.plansService.mapSearch(query, user?.clerkId);
@@ -69,10 +97,7 @@ export class PlansController {
   @Public()
   @PublicCache(60, 300)
   @Get(':id')
-  findOne(
-    @Param('id') id: string,
-    @CurrentUser() user?: { clerkId?: string },
-  ) {
+  findOne(@Param('id') id: string, @CurrentUser() user?: { clerkId?: string }) {
     return this.plansService.findOne(id, user?.clerkId);
   }
 
@@ -86,10 +111,7 @@ export class PlansController {
   }
 
   @Delete(':id')
-  remove(
-    @Param('id') id: string,
-    @CurrentUser() user: { clerkId: string },
-  ) {
+  remove(@Param('id') id: string, @CurrentUser() user: { clerkId: string }) {
     return this.plansService.remove(id, user.clerkId);
   }
 }

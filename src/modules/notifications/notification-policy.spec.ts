@@ -155,12 +155,14 @@ describe('notification-policy (N2)', () => {
     expect(formatFollowerAggregateText('Marie', 3, 'en').body).toBe(
       'Marie and 2 others started following you',
     );
-    expect(formatBoostAggregateText('Brunch', 5, 'Paul', 'fr').body).toContain('5 boosts');
-    expect(formatCategoryDigestText(3, 'Restauration', 'Douala', 'fr').body).toBe(
-      '3 nouveaux plans Restauration à Douala',
+    expect(formatBoostAggregateText('Brunch', 5, 'Paul', 'fr').body).toContain(
+      '5 boosts',
     );
-    expect(formatPlanStatusText('Brunch', 'REJECTED', 'Photo floue', 'fr').body).toContain(
-      'Photo floue',
-    );
+    expect(
+      formatCategoryDigestText(3, 'Restauration', 'Douala', 'fr').body,
+    ).toBe('3 nouveaux plans Restauration à Douala');
+    expect(
+      formatPlanStatusText('Brunch', 'REJECTED', 'Photo floue', 'fr').body,
+    ).toContain('Photo floue');
   });
 });

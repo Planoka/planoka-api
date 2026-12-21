@@ -1,4 +1,9 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -50,7 +55,12 @@ export class ClerkGuard implements CanActivate {
       this.configService.get<string>('ADMIN_JWT_SECRET') ||
       this.configService.get<string>('JWT_SECRET');
     if (adminSecret) {
-      let payload: { sub?: string; id?: string; type?: string; aud?: string } | null = null;
+      let payload: {
+        sub?: string;
+        id?: string;
+        type?: string;
+        aud?: string;
+      } | null = null;
       try {
         payload = await this.jwtService.verifyAsync(token, {
           secret: adminSecret,
@@ -61,7 +71,11 @@ export class ClerkGuard implements CanActivate {
         payload = null;
       }
 
-      if (payload && payload.type === 'admin_session' && (payload.sub || payload.id)) {
+      if (
+        payload &&
+        payload.type === 'admin_session' &&
+        (payload.sub || payload.id)
+      ) {
         const userId = payload.sub || payload.id;
         const dbUser = await this.prisma.user.findUnique({
           where: { id: userId },
@@ -77,7 +91,9 @@ export class ClerkGuard implements CanActivate {
 
         if (!dbUser) {
           if (isPublic) return true;
-          throw new UnauthorizedException('Utilisateur introuvable ou session révoquée');
+          throw new UnauthorizedException(
+            'Utilisateur introuvable ou session révoquée',
+          );
         }
 
         request.user = {
@@ -94,7 +110,9 @@ export class ClerkGuard implements CanActivate {
 
     const clerkSecretKey = this.configService.get<string>('CLERK_SECRET_KEY');
     if (clerkSecretKey) {
-      const authorizedParties = (this.configService.get<string>('CLERK_AUTHORIZED_PARTIES') ?? '')
+      const authorizedParties = (
+        this.configService.get<string>('CLERK_AUTHORIZED_PARTIES') ?? ''
+      )
         .split(',')
         .map((v) => v.trim())
         .filter(Boolean);

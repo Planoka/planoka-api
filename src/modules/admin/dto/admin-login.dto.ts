@@ -15,7 +15,9 @@ export class AdminLoginDto {
     description: 'Mot de passe administrateur (minimum 6 caractères)',
   })
   @IsString({ message: 'Le mot de passe doit être une chaîne de caractères' })
-  @MinLength(6, { message: 'Le mot de passe doit contenir au moins 6 caractères' })
+  @MinLength(6, {
+    message: 'Le mot de passe doit contenir au moins 6 caractères',
+  })
   @IsNotEmpty({ message: 'Le mot de passe est obligatoire' })
   password!: string;
 }

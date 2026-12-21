@@ -17,7 +17,11 @@ interface NotificationsCursor extends BaseCursorPayload {
   id: string;
 }
 import { RedisService } from '../../redis/redis.service';
-import { sendWebPushMessage, type VapidConfig, type WebPushPayload } from './web-push.util';
+import {
+  sendWebPushMessage,
+  type VapidConfig,
+  type WebPushPayload,
+} from './web-push.util';
 import type { WebPushSubscriptionDto } from './dto/web-push-subscription.dto';
 import type { UpdateNotificationPreferencesDto } from './dto/update-notification-preferences.dto';
 import {
@@ -67,20 +71,37 @@ export class NotificationsService {
 
   private scheduleBackground(task: Promise<unknown>): void {
     try {
-      waitUntil(task.catch((err) => this.logger.warn(`Async push error: ${String(err)}`)));
+      waitUntil(
+        task.catch((err) =>
+          this.logger.warn(`Async push error: ${String(err)}`),
+        ),
+      );
     } catch {
-      void task.catch((err) => this.logger.warn(`Async push error: ${String(err)}`));
+      void task.catch((err) =>
+        this.logger.warn(`Async push error: ${String(err)}`),
+      );
     }
   }
 
-  async sendEmail(to: string, subject: string, html: string): Promise<{ success: boolean }> {
-    const from = this.configService.get<string>('MAIL_FROM') || 'Planoka <noreply@planoka.app>';
+  async sendEmail(
+    to: string,
+    subject: string,
+    html: string,
+  ): Promise<{ success: boolean }> {
+    const from =
+      this.configService.get<string>('MAIL_FROM') ||
+      'Planoka <noreply@planoka.app>';
     if (!this.resend) {
       this.logger.log(`[EMAIL SIMULATED] Subject: ${subject}`);
       return { success: true };
     }
     try {
-      const { error } = await this.resend.emails.send({ from, to, subject, html });
+      const { error } = await this.resend.emails.send({
+        from,
+        to,
+        subject,
+        html,
+      });
       if (error) return { success: false };
       return { success: true };
     } catch {
@@ -89,8 +110,10 @@ export class NotificationsService {
   }
 
   getVapidPublicKey(): { publicKey: string | null; enabled: boolean } {
-    const publicKey = this.configService.get<string>('VAPID_PUBLIC_KEY')?.trim() || null;
-    const privateKey = this.configService.get<string>('VAPID_PRIVATE_KEY')?.trim() || null;
+    const publicKey =
+      this.configService.get<string>('VAPID_PUBLIC_KEY')?.trim() || null;
+    const privateKey =
+      this.configService.get<string>('VAPID_PRIVATE_KEY')?.trim() || null;
     return {
       publicKey,
       enabled: Boolean(publicKey && privateKey),
@@ -98,16 +121,25 @@ export class NotificationsService {
   }
 
   private getVapidConfig(): VapidConfig | null {
-    const publicKey = this.configService.get<string>('VAPID_PUBLIC_KEY')?.trim();
-    const privateKey = this.configService.get<string>('VAPID_PRIVATE_KEY')?.trim();
+    const publicKey = this.configService
+      .get<string>('VAPID_PUBLIC_KEY')
+      ?.trim();
+    const privateKey = this.configService
+      .get<string>('VAPID_PRIVATE_KEY')
+      ?.trim();
     if (!publicKey || !privateKey) return null;
     const subject =
-      this.configService.get<string>('VAPID_SUBJECT')?.trim() || 'mailto:notifications@planoka.app';
+      this.configService.get<string>('VAPID_SUBJECT')?.trim() ||
+      'mailto:notifications@planoka.app';
     return { publicKey, privateKey, subject };
   }
 
-  private async getUserPrefs(userId: string): Promise<NotificationPreferenceInput> {
-    const pref = await this.prisma.notificationPreference.findUnique({ where: { userId } });
+  private async getUserPrefs(
+    userId: string,
+  ): Promise<NotificationPreferenceInput> {
+    const pref = await this.prisma.notificationPreference.findUnique({
+      where: { userId },
+    });
     if (!pref) return DEFAULT_NOTIFICATION_PREFS;
     return {
       pushEnabled: pref.pushEnabled,
@@ -131,7 +163,10 @@ export class NotificationsService {
     return pref;
   }
 
-  async updatePreferences(clerkId: string, dto: UpdateNotificationPreferencesDto) {
+  async updatePreferences(
+    clerkId: string,
+    dto: UpdateNotificationPreferencesDto,
+  ) {
     const user = await this.prisma.findUserByIdOrClerkId(clerkId);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
@@ -246,7 +281,11 @@ export class NotificationsService {
       return;
     }
 
-    await this.deliverWebPush(params.userId, params.payload, params.type !== 'PLAN_STATUS');
+    await this.deliverWebPush(
+      params.userId,
+      params.payload,
+      params.type !== 'PLAN_STATUS',
+    );
   }
 
   private async deliverWebPush(
@@ -259,7 +298,13 @@ export class NotificationsService {
 
     const subs = await this.prisma.pushSubscription.findMany({
       where: { userId, revokedAt: null },
-      select: { id: true, endpoint: true, p256dh: true, auth: true, locale: true },
+      select: {
+        id: true,
+        endpoint: true,
+        p256dh: true,
+        auth: true,
+        locale: true,
+      },
     });
     if (subs.length === 0) return 0;
 
@@ -268,16 +313,24 @@ export class NotificationsService {
       subs.map(async (sub) => {
         try {
           const result = await sendWebPushMessage(
-            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+            {
+              endpoint: sub.endpoint,
+              keys: { p256dh: sub.p256dh, auth: sub.auth },
+            },
             payload,
             vapid,
           );
           if (result.expired) {
-            await this.prisma.pushSubscription.delete({ where: { id: sub.id } }).catch(() => {});
+            await this.prisma.pushSubscription
+              .delete({ where: { id: sub.id } })
+              .catch(() => {});
           } else {
             delivered += 1;
             await this.prisma.pushSubscription
-              .update({ where: { id: sub.id }, data: { lastUsedAt: new Date() } })
+              .update({
+                where: { id: sub.id },
+                data: { lastUsedAt: new Date() },
+              })
               .catch(() => {});
           }
         } catch {
@@ -314,7 +367,9 @@ export class NotificationsService {
     return { success: true, delivered };
   }
 
-  async flushQuietHoursQueue(limit = 100): Promise<{ processed: number; sent: number }> {
+  async flushQuietHoursQueue(
+    limit = 100,
+  ): Promise<{ processed: number; sent: number }> {
     const now = new Date();
     const pending = await this.prisma.scheduledPush.findMany({
       where: { sentAt: null, sendAfter: { lte: now } },
@@ -370,7 +425,9 @@ export class NotificationsService {
 
     if (existing) {
       const prevData = (existing.data ?? {}) as Record<string, unknown>;
-      const prevActors = Array.isArray(prevData.actorIds) ? (prevData.actorIds as string[]) : [];
+      const prevActors = Array.isArray(prevData.actorIds)
+        ? (prevData.actorIds as string[])
+        : [];
       if (prevActors.includes(input.actorId)) {
         return existing;
       }
@@ -465,8 +522,15 @@ export class NotificationsService {
 
     const prevData = (existing?.data ?? {}) as Record<string, unknown>;
     const lastBoostPushAt =
-      typeof prevData.lastPushAt === 'string' ? new Date(prevData.lastPushAt) : null;
-    const text = formatBoostAggregateText(input.planTitle, input.totalBoosts, input.actorName, lang);
+      typeof prevData.lastPushAt === 'string'
+        ? new Date(prevData.lastPushAt)
+        : null;
+    const text = formatBoostAggregateText(
+      input.planTitle,
+      input.totalBoosts,
+      input.actorName,
+      lang,
+    );
 
     if (existing) {
       await this.prisma.notification.update({
@@ -544,7 +608,12 @@ export class NotificationsService {
       select: { langue: true },
     });
     const lang: 'fr' | 'en' = recipient?.langue === 'EN' ? 'en' : 'fr';
-    const text = formatPlanStatusText(input.planTitle, input.status, input.reason, lang);
+    const text = formatPlanStatusText(
+      input.planTitle,
+      input.status,
+      input.reason,
+      lang,
+    );
 
     const created = await this.prisma.notification.create({
       data: {
@@ -604,7 +673,8 @@ export class NotificationsService {
 
     for (const user of interestedUsers) {
       const lang: 'fr' | 'en' = user.langue === 'EN' ? 'en' : 'fr';
-      const catName = lang === 'en' ? input.categoryNameEn : input.categoryNameFr;
+      const catName =
+        lang === 'en' ? input.categoryNameEn : input.categoryNameFr;
       const groupKey = `cat:${input.categoryId}:${input.city}:${dayKey}`;
 
       const existing = await this.prisma.notification.findFirst({
@@ -724,7 +794,11 @@ export class NotificationsService {
       });
     }
 
-    if (input.type === 'system' && input.planId && (input.title === 'Plan approuvé' || input.title === 'Plan non retenu')) {
+    if (
+      input.type === 'system' &&
+      input.planId &&
+      (input.title === 'Plan approuvé' || input.title === 'Plan non retenu')
+    ) {
       return this.notifyPlanStatus({
         recipientId: input.userId,
         planId: input.planId,
@@ -815,7 +889,8 @@ export class NotificationsService {
         data,
         title: typeof data.title === 'string' ? data.title : 'Planoka',
         message: typeof data.message === 'string' ? data.message : '',
-        actorName: typeof data.actorName === 'string' ? data.actorName : undefined,
+        actorName:
+          typeof data.actorName === 'string' ? data.actorName : undefined,
         actorAvatarUrl:
           typeof data.actorAvatarUrl === 'string' ? data.actorAvatarUrl : null,
         isRead: row.readAt !== null,

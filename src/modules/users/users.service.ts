@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { RedisService } from '../../redis/redis.service';
@@ -139,7 +143,9 @@ export class UsersService {
           },
         },
       }),
-      viewerClerkId ? this.prisma.findUserByIdOrClerkId(viewerClerkId) : Promise.resolve(null),
+      viewerClerkId
+        ? this.prisma.findUserByIdOrClerkId(viewerClerkId)
+        : Promise.resolve(null),
     ]);
 
     if (!user) throw new NotFoundException('Utilisateur introuvable');
@@ -156,7 +162,12 @@ export class UsersService {
         : Promise.resolve(null),
       viewer && !isOwnProfile
         ? this.prisma.follow.findUnique({
-            where: { followerId_followingId: { followerId: viewer.id, followingId: userId } },
+            where: {
+              followerId_followingId: {
+                followerId: viewer.id,
+                followingId: userId,
+              },
+            },
             select: { id: true },
           })
         : Promise.resolve(null),
@@ -164,7 +175,9 @@ export class UsersService {
         relationLoadStrategy: 'join',
         where: {
           userId: user.id,
-          status: isOwnProfile ? { in: ['ACTIVE', 'PENDING', 'REJECTED'] } : 'ACTIVE',
+          status: isOwnProfile
+            ? { in: ['ACTIVE', 'PENDING', 'REJECTED'] }
+            : 'ACTIVE',
         },
         orderBy: { createdAt: 'desc' },
         take: 50,
@@ -188,7 +201,9 @@ export class UsersService {
           _count: { id: true },
         })
       : [];
-    const viewsByPlan = new Map(viewRows.map((row) => [row.planId, row._count.id]));
+    const viewsByPlan = new Map(
+      viewRows.map((row) => [row.planId, row._count.id]),
+    );
     const enrichedPlans = plans.map((plan) => ({
       ...plan,
       viewsCount: viewsByPlan.get(plan.id) ?? 0,
@@ -285,7 +300,9 @@ export class UsersService {
       select: {
         id: true,
         createdAt: true,
-        follower: { select: { id: true, nom: true, avatarUrl: true, ville: true } },
+        follower: {
+          select: { id: true, nom: true, avatarUrl: true, ville: true },
+        },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
@@ -328,7 +345,9 @@ export class UsersService {
       select: {
         id: true,
         createdAt: true,
-        following: { select: { id: true, nom: true, avatarUrl: true, ville: true } },
+        following: {
+          select: { id: true, nom: true, avatarUrl: true, ville: true },
+        },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
@@ -356,7 +375,9 @@ export class UsersService {
         where: { id: { in: uniqueIds } },
       });
       if (existingCount !== uniqueIds.length) {
-        throw new BadRequestException('Une ou plusieurs catégories sont introuvables');
+        throw new BadRequestException(
+          'Une ou plusieurs catégories sont introuvables',
+        );
       }
     }
 
@@ -364,7 +385,10 @@ export class UsersService {
 
     if (uniqueIds.length > 0) {
       await this.prisma.userInterest.createMany({
-        data: uniqueIds.map((categoryId) => ({ userId: user.id, categorieId: categoryId })),
+        data: uniqueIds.map((categoryId) => ({
+          userId: user.id,
+          categorieId: categoryId,
+        })),
       });
     }
     await Promise.all([
@@ -375,7 +399,11 @@ export class UsersService {
     return { success: true, message: 'Intérêts mis à jour avec succès' };
   }
 
-  async setCategoryHidden(clerkId: string, categoryId: string, hidden: boolean) {
+  async setCategoryHidden(
+    clerkId: string,
+    categoryId: string,
+    hidden: boolean,
+  ) {
     const user = await this.prisma.findUserByIdOrClerkId(clerkId);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
     await this.prisma.userCategoryPreference.upsert({
@@ -395,7 +423,9 @@ export class UsersService {
     const viewer = await this.prisma.findUserByIdOrClerkId(viewerClerkId);
     if (!viewer) throw new NotFoundException('Utilisateur introuvable');
 
-    const target = await this.prisma.user.findUnique({ where: { id: targetUserId } });
+    const target = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+    });
     if (!target) throw new NotFoundException('Utilisateur cible introuvable');
 
     if (viewer.id === targetUserId) {
@@ -403,7 +433,12 @@ export class UsersService {
     }
 
     const existing = await this.prisma.follow.findUnique({
-      where: { followerId_followingId: { followerId: viewer.id, followingId: targetUserId } },
+      where: {
+        followerId_followingId: {
+          followerId: viewer.id,
+          followingId: targetUserId,
+        },
+      },
     });
 
     if (existing) {
@@ -447,7 +482,9 @@ export class UsersService {
       this.prisma.follow.deleteMany({
         where: { OR: [{ followerId: user.id }, { followingId: user.id }] },
       }),
-      this.prisma.userCategoryPreference.deleteMany({ where: { userId: user.id } }),
+      this.prisma.userCategoryPreference.deleteMany({
+        where: { userId: user.id },
+      }),
       this.prisma.planCard.deleteMany({ where: { authorId: user.id } }),
       this.prisma.plan.deleteMany({ where: { userId: user.id } }),
       this.prisma.user.delete({ where: { id: user.id } }),
@@ -458,6 +495,9 @@ export class UsersService {
       this.redis.bumpFeedRevision(),
     ]);
 
-    return { success: true, message: 'Compte et données personnelles supprimés' };
+    return {
+      success: true,
+      message: 'Compte et données personnelles supprimés',
+    };
   }
 }

@@ -1,6 +1,10 @@
 import { ClerkGuard } from './clerk.guard';
 import { RolesGuard } from './roles.guard';
-import { ExecutionContext, UnauthorizedException, ForbiddenException } from '@nestjs/common';
+import {
+  ExecutionContext,
+  UnauthorizedException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Role } from '@prisma/client';
 
@@ -30,7 +34,10 @@ describe('Auth Guards', () => {
     };
   });
 
-  const createMockContext = (headers: Record<string, string> = {}, user?: any): ExecutionContext => {
+  const createMockContext = (
+    headers: Record<string, string> = {},
+    user?: any,
+  ): ExecutionContext => {
     const request: any = { headers, user };
     return {
       switchToHttp: () => ({
@@ -58,12 +65,16 @@ describe('Auth Guards', () => {
     it('should throw 401 when token is missing', async () => {
       jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
       const ctx = createMockContext({});
-      await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(ctx)).rejects.toThrow(
+        UnauthorizedException,
+      );
     });
 
     it('should authenticate with local JWT token', async () => {
       jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
-      const ctx = createMockContext({ authorization: 'Bearer local-jwt-token' });
+      const ctx = createMockContext({
+        authorization: 'Bearer local-jwt-token',
+      });
 
       jwtService.verifyAsync.mockResolvedValue({ sub: 'user-id-123' });
       prisma.user.findUnique.mockResolvedValue({
@@ -84,9 +95,13 @@ describe('Auth Guards', () => {
     it('does not verify local JWTs when no signing secret is configured', async () => {
       jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
       configService.get.mockReturnValue(undefined);
-      const ctx = createMockContext({ authorization: 'Bearer local-jwt-token' });
+      const ctx = createMockContext({
+        authorization: 'Bearer local-jwt-token',
+      });
 
-      await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(ctx)).rejects.toThrow(
+        UnauthorizedException,
+      );
       expect(jwtService.verifyAsync).not.toHaveBeenCalled();
     });
   });

@@ -44,7 +44,9 @@ function verifySvixSignature(
   const toSign = Buffer.concat([prefix, rawBody]);
 
   // HMAC SHA256 → digest binaire (Buffer)
-  const computedHmacBuffer = createHmac('sha256', secretBytes).update(toSign).digest();
+  const computedHmacBuffer = createHmac('sha256', secretBytes)
+    .update(toSign)
+    .digest();
 
   // La signature fournie peut contenir plusieurs valeurs séparées par des espaces
   const signatures = svixSignature.split(' ');
@@ -82,7 +84,8 @@ export class WebhooksController {
     @Req() req: any,
   ) {
     const secret = process.env.CLERK_WEBHOOK_SECRET;
-    if (!secret) throw new BadRequestException('CLERK_WEBHOOK_SECRET non configuré');
+    if (!secret)
+      throw new BadRequestException('CLERK_WEBHOOK_SECRET non configuré');
     if (!svixId || !svixTimestamp || !svixSignature) {
       throw new BadRequestException('Headers Svix manquants');
     }
@@ -95,7 +98,10 @@ export class WebhooksController {
     // 1. Vérifier la signature (comparaison binaire)
     verifySvixSignature(rawBody, svixId, svixTimestamp, svixSignature, secret);
 
-    const dedupCount = await this.redis.incrementWithTtl(`webhook:clerk:${svixId}`, 86400);
+    const dedupCount = await this.redis.incrementWithTtl(
+      `webhook:clerk:${svixId}`,
+      86400,
+    );
     if (dedupCount !== null && dedupCount > 1) {
       return { received: true, duplicate: true };
     }
@@ -115,7 +121,8 @@ export class WebhooksController {
       }
       const firstName = data.first_name || '';
       const lastName = data.last_name || '';
-      const nom = `${firstName} ${lastName}`.trim() || data.username || 'Utilisateur';
+      const nom =
+        `${firstName} ${lastName}`.trim() || data.username || 'Utilisateur';
       const avatarUrl = data.image_url || null;
 
       await this.prisma.user.upsert({
@@ -123,7 +130,9 @@ export class WebhooksController {
         update: { nom, email, avatarUrl },
         create: { clerkId: data.id, nom, email, avatarUrl },
       });
-      this.logger.log(`User ${type === 'user.created' ? 'created' : 'updated'}: ${email}`);
+      this.logger.log(
+        `User ${type === 'user.created' ? 'created' : 'updated'}: ${email}`,
+      );
     }
 
     if (type === 'user.deleted') {

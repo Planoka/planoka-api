@@ -112,10 +112,12 @@ describe('GET /api/reels/feed', () => {
         ville: 'Douala',
       }),
       userInterest: {
-        findMany: jest.fn().mockResolvedValue([
-          { categorieId: categoryVideo.id },
-          { categorieId: categoryPhotos.id },
-        ]),
+        findMany: jest
+          .fn()
+          .mockResolvedValue([
+            { categorieId: categoryVideo.id },
+            { categorieId: categoryPhotos.id },
+          ]),
       },
       follow: { findMany: jest.fn().mockResolvedValue([]) },
       userCategoryPreference: { findMany: jest.fn().mockResolvedValue([]) },
@@ -163,7 +165,10 @@ describe('GET /api/reels/feed', () => {
             categoryIds: [categoryPhotos.id],
             mediaKind: 'PHOTOS',
             coverUrl: 'https://cdn.test/photo-1.jpg',
-            photoUrls: ['https://cdn.test/photo-1.jpg', 'https://cdn.test/photo-2.jpg'],
+            photoUrls: [
+              'https://cdn.test/photo-1.jpg',
+              'https://cdn.test/photo-2.jpg',
+            ],
             posterUrl: 'https://cdn.test/photo-1.jpg',
             videoUrl: null,
             mediaCount: 2,

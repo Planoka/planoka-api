@@ -36,7 +36,10 @@ export class AuthRateLimiterService {
         const blockedUntil = (redisData as FailedAttempt).blockedUntil || 0;
 
         if (count >= this.MAX_ATTEMPTS && blockedUntil > now) {
-          const remainingMinutes = Math.max(1, Math.ceil((blockedUntil - now) / 60000));
+          const remainingMinutes = Math.max(
+            1,
+            Math.ceil((blockedUntil - now) / 60000),
+          );
           throw new HttpException(
             `Trop de tentatives de connexion échouées. Compte temporairement verrouillé. Veuillez réessayer dans ${remainingMinutes} minute(s).`,
             HttpStatus.TOO_MANY_REQUESTS,
@@ -50,7 +53,10 @@ export class AuthRateLimiterService {
 
     const attempt = this.inMemoryAttempts.get(key);
     if (attempt && attempt.blockedUntil && attempt.blockedUntil > now) {
-      const remainingMinutes = Math.max(1, Math.ceil((attempt.blockedUntil - now) / 60000));
+      const remainingMinutes = Math.max(
+        1,
+        Math.ceil((attempt.blockedUntil - now) / 60000),
+      );
       throw new HttpException(
         `Trop de tentatives de connexion échouées. Compte temporairement verrouillé. Veuillez réessayer dans ${remainingMinutes} minute(s).`,
         HttpStatus.TOO_MANY_REQUESTS,

@@ -49,7 +49,7 @@ async function createServerlessExpress(): Promise<Express> {
   app.useGlobalFilters(new HttpExceptionFilter());
   app.useGlobalInterceptors(new ResponseInterceptor(app.get(Reflector)));
   await app.init();
-  return app.getHttpAdapter().getInstance() as Express;
+  return app.getHttpAdapter().getInstance();
 }
 
 export async function getServerlessHandler(): Promise<Express> {
@@ -59,7 +59,7 @@ export async function getServerlessHandler(): Promise<Express> {
   return globalForServerless.__planokaExpress;
 }
 
-export default async function handler(req: Request, res: Response) {
+export default async function handler(req: Request, res: Response): Promise<void> {
   const expressApp = await getServerlessHandler();
-  return expressApp(req, res);
+  expressApp(req, res);
 }

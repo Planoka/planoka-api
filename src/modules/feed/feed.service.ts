@@ -99,10 +99,9 @@ export class FeedService {
     const limit = parseBoundedLimit(options.limit, defaultLimit, MAX_LIMIT);
     const offset = decoded ? Math.max(0, decoded.off) : 0;
 
-    const sessionId =
-      options.refresh
-        ? randomUUID()
-        : decoded?.sid ?? options.sessionId ?? randomUUID();
+    const sessionId = options.refresh
+      ? randomUUID()
+      : (decoded?.sid ?? options.sessionId ?? randomUUID());
     if (!/^[\w-]{1,80}$/.test(sessionId)) {
       throw new BadRequestException('sessionId invalide.');
     }
@@ -147,7 +146,9 @@ export class FeedService {
     const [cachedSession, cachedSnapshot] = await Promise.all([
       this.redis.get(sessionKey) as Promise<PageEntry[] | null>,
       !decoded && !options.refresh
-        ? (this.redis.get(userSnapshotKey) as Promise<FeedSnapshotRecord | null>)
+        ? (this.redis.get(
+            userSnapshotKey,
+          ) as Promise<FeedSnapshotRecord | null>)
         : Promise.resolve(null),
     ]);
     let sessionEntries: PageEntry[];
@@ -556,54 +557,64 @@ export class FeedService {
       } satisfies Prisma.PlanCardSelect;
 
       // Run the 3 pool queries in parallel directly on PlanCard (no joins)
-      const [interestCards, followingCards, discoveryCards] = await Promise.all([
-        interestCategoryIds.length > 0
-          ? this.prisma.planCard.findMany({
-              where: {
-                publishedAt: { gte: since },
-                authorId: { not: user.id },
-                categoryIds: { hasSome: interestCategoryIds },
-              },
-              take: 250,
-              orderBy: [{ publishedAt: 'desc' }, { planId: 'desc' }],
-              select: cardCandidateSelect,
-            })
-          : user.ville
+      const [interestCards, followingCards, discoveryCards] = await Promise.all(
+        [
+          interestCategoryIds.length > 0
             ? this.prisma.planCard.findMany({
                 where: {
                   publishedAt: { gte: since },
                   authorId: { not: user.id },
-                  city: { equals: user.ville, mode: 'insensitive' },
+                  categoryIds: { hasSome: interestCategoryIds },
+                },
+                take: 250,
+                orderBy: [{ publishedAt: 'desc' }, { planId: 'desc' }],
+                select: cardCandidateSelect,
+              })
+            : user.ville
+              ? this.prisma.planCard.findMany({
+                  where: {
+                    publishedAt: { gte: since },
+                    authorId: { not: user.id },
+                    city: { equals: user.ville, mode: 'insensitive' },
+                  },
+                  take: 200,
+                  orderBy: [{ publishedAt: 'desc' }, { planId: 'desc' }],
+                  select: cardCandidateSelect,
+                })
+              : Promise.resolve([]),
+          followedIds.length > 0
+            ? this.prisma.planCard.findMany({
+                where: {
+                  publishedAt: { gte: since },
+                  authorId: { in: followedIds },
                 },
                 take: 200,
                 orderBy: [{ publishedAt: 'desc' }, { planId: 'desc' }],
                 select: cardCandidateSelect,
               })
             : Promise.resolve([]),
-        followedIds.length > 0
-          ? this.prisma.planCard.findMany({
-              where: {
-                publishedAt: { gte: since },
-                authorId: { in: followedIds },
-              },
-              take: 200,
-              orderBy: [{ publishedAt: 'desc' }, { planId: 'desc' }],
-              select: cardCandidateSelect,
-            })
-          : Promise.resolve([]),
-        this.prisma.planCard.findMany({
-          where: {
-            OR: [{ publishedAt: { gte: since } }, { isFeatured: true }],
-            authorId: { not: user.id },
-          },
-          take: 250,
-          orderBy: [{ popularity: 'desc' }, { publishedAt: 'desc' }, { planId: 'desc' }],
-          select: cardCandidateSelect,
-        }),
-      ]);
+          this.prisma.planCard.findMany({
+            where: {
+              OR: [{ publishedAt: { gte: since } }, { isFeatured: true }],
+              authorId: { not: user.id },
+            },
+            take: 250,
+            orderBy: [
+              { popularity: 'desc' },
+              { publishedAt: 'desc' },
+              { planId: 'desc' },
+            ],
+            select: cardCandidateSelect,
+          }),
+        ],
+      );
 
       const mergedMap = new Map<string, FeedCandidate>();
-      for (const row of [...interestCards, ...followingCards, ...discoveryCards]) {
+      for (const row of [
+        ...interestCards,
+        ...followingCards,
+        ...discoveryCards,
+      ]) {
         if (!mergedMap.has(row.planId)) {
           mergedMap.set(row.planId, {
             id: row.planId,
@@ -772,7 +783,11 @@ export class FeedService {
       }
       return this.prisma.planCard.findMany({
         take: limit + 1,
-        orderBy: [{ popularity: 'desc' }, { publishedAt: 'desc' }, { planId: 'desc' }],
+        orderBy: [
+          { popularity: 'desc' },
+          { publishedAt: 'desc' },
+          { planId: 'desc' },
+        ],
       });
     };
 

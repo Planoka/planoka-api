@@ -35,7 +35,9 @@ describe('SearchService', () => {
   });
 
   it('rejects excessively long queries before querying the database', async () => {
-    await expect(service.search('x'.repeat(101))).rejects.toThrow(BadRequestException);
+    await expect(service.search('x'.repeat(101))).rejects.toThrow(
+      BadRequestException,
+    );
     expect(prisma.user.findMany).not.toHaveBeenCalled();
   });
 });

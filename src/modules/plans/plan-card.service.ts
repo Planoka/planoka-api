@@ -19,7 +19,10 @@ export function computePlanPopularity(params: {
   now?: Date;
 }): number {
   const nowMs = (params.now ?? new Date()).getTime();
-  const ageHours = Math.max(1, (nowMs - params.publishedAt.getTime()) / 3_600_000);
+  const ageHours = Math.max(
+    1,
+    (nowMs - params.publishedAt.getTime()) / 3_600_000,
+  );
   const engagement =
     params.boostsCount * 4 +
     params.favoritesCount * 5 +
@@ -312,7 +315,10 @@ export class PlanCardService {
     viewerId: string | undefined,
     planIds: string[],
   ): Promise<Map<string, { isBoosted: boolean; isFavorited: boolean }>> {
-    const result = new Map<string, { isBoosted: boolean; isFavorited: boolean }>();
+    const result = new Map<
+      string,
+      { isBoosted: boolean; isFavorited: boolean }
+    >();
     if (!viewerId || planIds.length === 0) return result;
 
     const rows = await this.prisma.$queryRaw<

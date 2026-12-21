@@ -26,9 +26,10 @@ export interface ApiResponse<T> {
 }
 
 @Injectable()
-export class ResponseInterceptor<T>
-  implements NestInterceptor<T, ApiResponse<T> | undefined>
-{
+export class ResponseInterceptor<T> implements NestInterceptor<
+  T,
+  ApiResponse<T> | undefined
+> {
   private readonly logger = new Logger('PerfTiming');
 
   constructor(private readonly reflector?: Reflector) {}
@@ -95,25 +96,35 @@ export class ResponseInterceptor<T>
               result = undefined;
             }
           }
-          const serMs = Number(process.hrtime.bigint() - serStartNs) / 1_000_000;
+          const serMs =
+            Number(process.hrtime.bigint() - serStartNs) / 1_000_000;
           recordSerializationTiming(serMs);
 
           const store = getTimingStore();
           const durationMs =
-            Number(process.hrtime.bigint() - (store?.startNs ?? startNs)) / 1_000_000;
+            Number(process.hrtime.bigint() - (store?.startNs ?? startNs)) /
+            1_000_000;
           response.setHeader(
             'Server-Timing',
             formatServerTimingHeader(store, durationMs),
           );
 
-          if (store && process.env.PERF_LOGGING !== 'false' && process.env.NODE_ENV !== 'test') {
-            const path = request?.path || request?.originalUrl?.split('?')[0] || '';
+          if (
+            store &&
+            process.env.PERF_LOGGING !== 'false' &&
+            process.env.NODE_ENV !== 'test'
+          ) {
+            const path =
+              request?.path || request?.originalUrl?.split('?')[0] || '';
             const method = request?.method || 'GET';
             const slowest = store.queries
               .slice()
               .sort((a, b) => b.durationMs - a.durationMs)
               .slice(0, 3)
-              .map((q) => `${q.model ?? 'raw'}.${q.action}:${q.durationMs.toFixed(1)}ms`)
+              .map(
+                (q) =>
+                  `${q.model ?? 'raw'}.${q.action}:${q.durationMs.toFixed(1)}ms`,
+              )
               .join(',');
             this.logger.log(
               `${method} ${path} total=${durationMs.toFixed(1)}ms auth=${store.authMs.toFixed(1)}ms redis=${store.redisMs.toFixed(1)}ms(${store.redisCount}) db=${store.prismaMs.toFixed(1)}ms(${store.prismaCount}) rank=${store.rankingMs.toFixed(1)}ms ser=${store.serializationMs.toFixed(1)}ms${slowest ? ` topDb=[${slowest}]` : ''}`,

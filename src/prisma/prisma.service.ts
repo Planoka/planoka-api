@@ -61,7 +61,8 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
       try {
         return await next(params);
       } finally {
-        const durationMs = Number(process.hrtime.bigint() - startNs) / 1_000_000;
+        const durationMs =
+          Number(process.hrtime.bigint() - startNs) / 1_000_000;
         recordPrismaTiming({
           model: params.model,
           action: params.action,
@@ -71,17 +72,21 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
     });
 
     if (process.env.NODE_ENV === 'development') {
-      (this as unknown as { $on: (event: string, cb: (e: { duration: number; query: string }) => void) => void }).$on(
-        'query',
-        (event) => {
-          this.devQueryCount += 1;
-          if (event.duration > 50) {
-            this.logger.debug(
-              `[Prisma #${this.devQueryCount}] ${event.duration}ms — ${event.query.slice(0, 120)}`,
-            );
-          }
-        },
-      );
+      (
+        this as unknown as {
+          $on: (
+            event: string,
+            cb: (e: { duration: number; query: string }) => void,
+          ) => void;
+        }
+      ).$on('query', (event) => {
+        this.devQueryCount += 1;
+        if (event.duration > 50) {
+          this.logger.debug(
+            `[Prisma #${this.devQueryCount}] ${event.duration}ms — ${event.query.slice(0, 120)}`,
+          );
+        }
+      });
     }
   }
 

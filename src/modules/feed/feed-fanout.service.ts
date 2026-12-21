@@ -133,9 +133,15 @@ export class FeedFanoutService {
             where: {
               authorId: { not: user.id },
               categoryIds: { hasSome: interestIds },
-              ...(user.ville ? { city: { equals: user.ville, mode: 'insensitive' } } : {}),
+              ...(user.ville
+                ? { city: { equals: user.ville, mode: 'insensitive' } }
+                : {}),
             },
-            orderBy: [{ popularity: 'desc' }, { publishedAt: 'desc' }, { planId: 'desc' }],
+            orderBy: [
+              { popularity: 'desc' },
+              { publishedAt: 'desc' },
+              { planId: 'desc' },
+            ],
             take: 150,
             select: { planId: true, popularity: true, publishedAt: true },
           })
@@ -213,7 +219,11 @@ export class FeedFanoutService {
     const discoveryKey = `feed:discovery:v1:${(user.ville ?? 'all').toLowerCase()}`;
     const discoveryCards = await this.redis.getOrSet(discoveryKey, 120, () =>
       this.prisma.planCard.findMany({
-        orderBy: [{ popularity: 'desc' }, { publishedAt: 'desc' }, { planId: 'desc' }],
+        orderBy: [
+          { popularity: 'desc' },
+          { publishedAt: 'desc' },
+          { planId: 'desc' },
+        ],
         take: 150,
         select: {
           planId: true,

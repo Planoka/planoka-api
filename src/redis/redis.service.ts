@@ -270,7 +270,10 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async incrementWithTtl(key: string, ttlSeconds: number): Promise<number | null> {
+  async incrementWithTtl(
+    key: string,
+    ttlSeconds: number,
+  ): Promise<number | null> {
     if (!this.client) return null;
     const startNs = process.hrtime.bigint();
     try {
@@ -300,7 +303,11 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async addToSet(key: string, values: string[], ttlSeconds: number): Promise<void> {
+  async addToSet(
+    key: string,
+    values: string[],
+    ttlSeconds: number,
+  ): Promise<void> {
     if (!this.client || values.length === 0) return;
     const startNs = process.hrtime.bigint();
     try {
@@ -315,7 +322,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   async getFeedRevision(): Promise<number> {
     const revision = await this.get('feed:revision');
-    return typeof revision === 'number' && Number.isSafeInteger(revision) ? revision : 0;
+    return typeof revision === 'number' && Number.isSafeInteger(revision)
+      ? revision
+      : 0;
   }
 
   async bumpFeedRevision(): Promise<number> {
@@ -396,7 +405,11 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     if (!this.client) return [];
     const cutoff = Date.now() - windowMs;
     try {
-      return await this.client.zrangebyscore('admin:active_users', cutoff, '+inf');
+      return await this.client.zrangebyscore(
+        'admin:active_users',
+        cutoff,
+        '+inf',
+      );
     } catch (error) {
       this.logOperationFailure('lecture utilisateurs actifs', error);
       return [];
@@ -426,19 +439,25 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async getAdminAuditLogs(limit = 50): Promise<Array<{
-    id: string;
-    action: string;
-    targetType: string;
-    targetId?: string;
-    details?: string;
-    adminId?: string;
-    adminEmail?: string;
-    createdAt: string;
-  }>> {
+  async getAdminAuditLogs(limit = 50): Promise<
+    Array<{
+      id: string;
+      action: string;
+      targetType: string;
+      targetId?: string;
+      details?: string;
+      adminId?: string;
+      adminEmail?: string;
+      createdAt: string;
+    }>
+  > {
     if (!this.client) return [];
     try {
-      const raw = await this.client.lrange('admin:audit_logs', 0, Math.max(0, limit - 1));
+      const raw = await this.client.lrange(
+        'admin:audit_logs',
+        0,
+        Math.max(0, limit - 1),
+      );
       return raw.flatMap((item) => {
         try {
           return [JSON.parse(item)];
@@ -452,7 +471,11 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async pushUserNotification<T>(userId: string, notification: T, maxItems = 100): Promise<void> {
+  async pushUserNotification<T>(
+    userId: string,
+    notification: T,
+    maxItems = 100,
+  ): Promise<void> {
     if (!this.client || !userId) return;
     const key = `notifications:user:${userId}`;
     try {
@@ -504,7 +527,11 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     if (!this.client || !userId || !subscription.endpoint) return;
     const key = `push:web:user:${userId}`;
     try {
-      await this.client.hset(key, subscription.endpoint, JSON.stringify(subscription));
+      await this.client.hset(
+        key,
+        subscription.endpoint,
+        JSON.stringify(subscription),
+      );
       await this.client.expire(key, 90 * 86400);
     } catch (error) {
       this.logOperationFailure('enregistrement abonnement web push', error);
@@ -513,7 +540,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   async getWebPushSubscriptions(
     userId: string,
-  ): Promise<Array<{ endpoint: string; keys: { p256dh: string; auth: string } }>> {
+  ): Promise<
+    Array<{ endpoint: string; keys: { p256dh: string; auth: string } }>
+  > {
     if (!this.client || !userId) return [];
     const key = `push:web:user:${userId}`;
     try {
@@ -525,7 +554,12 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
             keys?: { p256dh?: string; auth?: string };
           };
           if (parsed?.endpoint && parsed.keys?.p256dh && parsed.keys?.auth) {
-            return [{ endpoint: parsed.endpoint, keys: { p256dh: parsed.keys.p256dh, auth: parsed.keys.auth } }];
+            return [
+              {
+                endpoint: parsed.endpoint,
+                keys: { p256dh: parsed.keys.p256dh, auth: parsed.keys.auth },
+              },
+            ];
           }
           return [];
         } catch {
@@ -538,7 +572,10 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async removeWebPushSubscription(userId: string, endpoint: string): Promise<void> {
+  async removeWebPushSubscription(
+    userId: string,
+    endpoint: string,
+  ): Promise<void> {
     if (!this.client || !userId || !endpoint) return;
     const key = `push:web:user:${userId}`;
     try {

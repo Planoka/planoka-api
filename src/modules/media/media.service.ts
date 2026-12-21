@@ -43,7 +43,12 @@ export class MediaService {
           resource_type: targetResourceType,
           ...(isVideoInput
             ? {
-                eager: [{ raw_transformation: 'c_limit,h_854,w_480,vc_h264,ac_aac,f_mp4' }],
+                eager: [
+                  {
+                    raw_transformation:
+                      'c_limit,h_854,w_480,vc_h264,ac_aac,f_mp4',
+                  },
+                ],
                 eager_async: true,
               }
             : {}),

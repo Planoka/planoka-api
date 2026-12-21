@@ -42,7 +42,9 @@ export class SearchService {
       };
     }
     if (trimmed.length > 100) {
-      throw new BadRequestException('La recherche ne peut pas dépasser 100 caractères.');
+      throw new BadRequestException(
+        'La recherche ne peut pas dépasser 100 caractères.',
+      );
     }
 
     const limit = parseBoundedLimit(options.limit, 15, 30);
@@ -119,7 +121,13 @@ export class SearchService {
       decoded
         ? Promise.resolve([])
         : this.prisma.category.findMany({
-            where: { OR: [{ nomFr: contains }, { nomEn: contains }, { slug: contains }] },
+            where: {
+              OR: [
+                { nomFr: contains },
+                { nomEn: contains },
+                { slug: contains },
+              ],
+            },
             take: 10,
           }),
       decoded
@@ -139,7 +147,9 @@ export class SearchService {
       dt: new Date(last.publishedAt).toISOString(),
       id: last.planId,
     }));
-    const items = page.items.map((card) => this.planCards.mapCardToResponse(card));
+    const items = page.items.map((card) =>
+      this.planCards.mapCardToResponse(card),
+    );
 
     return {
       items,

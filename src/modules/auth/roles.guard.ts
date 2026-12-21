@@ -1,4 +1,9 @@
-import { CanActivate, ExecutionContext, Injectable, ForbiddenException } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  Injectable,
+  ForbiddenException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ROLES_KEY, IS_PUBLIC_KEY } from './roles.decorator';
@@ -56,7 +61,9 @@ export class RolesGuard implements CanActivate {
       });
 
       if (!dbUser) {
-        throw new ForbiddenException('Utilisateur introuvable dans la base de données');
+        throw new ForbiddenException(
+          'Utilisateur introuvable dans la base de données',
+        );
       }
 
       userRole = dbUser.role;
@@ -65,7 +72,9 @@ export class RolesGuard implements CanActivate {
     // 4. Vérifier si l'utilisateur possède l'un des rôles exigés
     const hasRole = requiredRoles.includes(userRole);
     if (!hasRole) {
-      throw new ForbiddenException("Vous n'avez pas les permissions nécessaires");
+      throw new ForbiddenException(
+        "Vous n'avez pas les permissions nécessaires",
+      );
     }
 
     return true;

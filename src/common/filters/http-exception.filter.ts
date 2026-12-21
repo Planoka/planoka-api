@@ -38,12 +38,16 @@ export class HttpExceptionFilter implements ExceptionFilter {
       }
       error = exception.name ?? error;
     } else if (exception instanceof Error) {
-      this.logger.error(`[${status}] ${request.method} ${request.url}: ${exception.message}`);
+      this.logger.error(
+        `[${status}] ${request.method} ${request.url}: ${exception.message}`,
+      );
     }
 
     const isProduction = process.env.NODE_ENV === 'production';
     const safeMessage =
-      isProduction && status >= 500 ? 'Une erreur interne est survenue' : message;
+      isProduction && status >= 500
+        ? 'Une erreur interne est survenue'
+        : message;
     const safeError =
       isProduction && status >= 500 ? 'Internal Server Error' : error;
 

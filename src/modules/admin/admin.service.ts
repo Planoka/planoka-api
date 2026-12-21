@@ -921,7 +921,10 @@ export class AdminService {
           city: updated.ville,
         });
       }
-    } else if (data.status === PlanStatus.REJECTED || data.status === PlanStatus.ARCHIVED) {
+    } else if (
+      data.status === PlanStatus.REJECTED ||
+      data.status === PlanStatus.ARCHIVED
+    ) {
       if (this.fanout?.isEnabled()) {
         runInBackground(this.fanout.removePlan(updated.id));
       }
@@ -979,10 +982,10 @@ export class AdminService {
     if (body.rejectPlan && report.planId) {
       await this.prisma.$transaction(async (tx) => {
         await tx.plan.update({
-          where: { id: report.planId! },
+          where: { id: report.planId },
           data: { status: PlanStatus.REJECTED },
         });
-        await this.planCards?.deleteByPlanId(tx, report.planId!);
+        await this.planCards?.deleteByPlanId(tx, report.planId);
       });
     }
 

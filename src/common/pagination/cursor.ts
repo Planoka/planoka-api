@@ -4,7 +4,11 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 export const INVALID_CURSOR_CODE = 'INVALID_CURSOR';
 
 function getCursorSecret(): string {
-  return process.env.CURSOR_SECRET || process.env.JWT_SECRET || 'planoka-cursor-dev-secret';
+  return (
+    process.env.CURSOR_SECRET ||
+    process.env.JWT_SECRET ||
+    'planoka-cursor-dev-secret'
+  );
 }
 
 export interface BaseCursorPayload {
@@ -13,7 +17,9 @@ export interface BaseCursorPayload {
 }
 
 export function encodeCursor<T extends BaseCursorPayload>(payload: T): string {
-  const data = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const data = Buffer.from(JSON.stringify(payload), 'utf8').toString(
+    'base64url',
+  );
   const sig = createHmac('sha256', getCursorSecret())
     .update(data)
     .digest('base64url')

@@ -103,7 +103,8 @@ export class CloudinaryWebhookController {
     }
 
     const failed = !!payload.error || payload.status === 'failed';
-    const eagerMp4Url = payload.eager?.[0]?.secure_url || payload.eager?.[0]?.url;
+    const eagerMp4Url =
+      payload.eager?.[0]?.secure_url || payload.eager?.[0]?.url;
     const readyVideoUrl = eagerMp4Url ?? payload.secure_url ?? media.streamUrl;
     const config = await this.configuration.getConfiguration();
     const eligibility = await this.prisma.$transaction(async (tx) => {
@@ -132,7 +133,8 @@ export class CloudinaryWebhookController {
         photoSlideDurationMs: config.settings.photoSlideDurationMs,
       });
       const nextReadyAt =
-        nextEligibility.reelFormat === media.plan.reelFormat && media.plan.reelReadyAt
+        nextEligibility.reelFormat === media.plan.reelFormat &&
+        media.plan.reelReadyAt
           ? media.plan.reelReadyAt
           : nextEligibility.reelReadyAt;
       await tx.plan.update({

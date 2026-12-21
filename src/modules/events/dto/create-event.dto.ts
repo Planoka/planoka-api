@@ -1,5 +1,13 @@
 import { EventType, FeedSource, UsageSurface } from '@prisma/client';
-import { IsEnum, IsInt, IsNotEmpty, IsOptional, IsUUID, Max, Min } from 'class-validator';
+import {
+  IsEnum,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsUUID,
+  Max,
+  Min,
+} from 'class-validator';
 
 export class CreateEventDto {
   @IsEnum(EventType)

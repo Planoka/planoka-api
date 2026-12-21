@@ -24,7 +24,9 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPreferenceInput = {
   commentsInApp: true,
 };
 
-export const BOOST_MILESTONE_THRESHOLDS = [1, 5, 10, 25, 50, 100, 250, 500, 1000] as const;
+export const BOOST_MILESTONE_THRESHOLDS = [
+  1, 5, 10, 25, 50, 100, 250, 500, 1000,
+] as const;
 export const BOOST_PUSH_COOLDOWN_MS = 30 * 60 * 1000;
 export const FOLLOWER_AGGREGATION_WINDOW_MS = 60 * 60 * 1000;
 export const MAX_DAILY_PUSHES = 3;
@@ -45,7 +47,15 @@ export function nextMorningSendAfter(now: Date = new Date()): Date {
   const hour = getDoualaHour(now);
   // 07:00 Africa/Douala = 06:00 UTC
   const target = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 6, 0, 0, 0),
+    Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate(),
+      6,
+      0,
+      0,
+      0,
+    ),
   );
   if (hour >= 22) {
     // If 22:00 or 23:00 WAT (21:00 or 22:00 UTC), next 07:00 WAT is tomorrow
@@ -130,12 +140,19 @@ export function evaluatePushDecision(input: PushDecisionInput): PushDecision {
   if (input.type === 'NEW_PLAN_IN_CATEGORY' && input.categoryPushSentToday) {
     return { action: 'skip', reason: 'category_daily_cap' };
   }
-  if (input.type !== 'PLAN_STATUS' && input.dailyPushCount >= MAX_DAILY_PUSHES) {
+  if (
+    input.type !== 'PLAN_STATUS' &&
+    input.dailyPushCount >= MAX_DAILY_PUSHES
+  ) {
     return { action: 'skip', reason: 'global_daily_cap' };
   }
   if (
     input.type === 'PLAN_BOOSTED' &&
-    !shouldSendBoostPush(input.boostCount ?? 1, input.lastBoostPushAt ?? null, now)
+    !shouldSendBoostPush(
+      input.boostCount ?? 1,
+      input.lastBoostPushAt ?? null,
+      now,
+    )
   ) {
     return { action: 'skip', reason: 'boost_throttle' };
   }
@@ -181,12 +198,24 @@ export function formatBoostAggregateText(
   const safeTitle = planTitle || (lang === 'en' ? 'your deal' : 'ton plan');
   if (boostCount <= 1) {
     return lang === 'en'
-      ? { title: 'New boost', body: `${latestActorName || 'Someone'} boosted "${safeTitle}"` }
-      : { title: 'Nouveau boost', body: `${latestActorName || 'Quelqu’un'} a boosté « ${safeTitle} »` };
+      ? {
+          title: 'New boost',
+          body: `${latestActorName || 'Someone'} boosted "${safeTitle}"`,
+        }
+      : {
+          title: 'Nouveau boost',
+          body: `${latestActorName || 'Quelqu’un'} a boosté « ${safeTitle} »`,
+        };
   }
   return lang === 'en'
-    ? { title: 'Deal boosted', body: `Your deal "${safeTitle}" received ${boostCount} boosts` }
-    : { title: 'Plan boosté', body: `Ton plan « ${safeTitle} » a reçu ${boostCount} boosts` };
+    ? {
+        title: 'Deal boosted',
+        body: `Your deal "${safeTitle}" received ${boostCount} boosts`,
+      }
+    : {
+        title: 'Plan boosté',
+        body: `Ton plan « ${safeTitle} » a reçu ${boostCount} boosts`,
+      };
 }
 
 export function formatCategoryDigestText(
@@ -225,15 +254,33 @@ export function formatPlanStatusText(
 ): { title: string; body: string } {
   if (status === 'ACTIVE') {
     return lang === 'en'
-      ? { title: 'Deal approved', body: `Your deal "${planTitle}" is now live!` }
-      : { title: 'Plan approuvé', body: `Ton plan « ${planTitle} » est maintenant en ligne !` };
+      ? {
+          title: 'Deal approved',
+          body: `Your deal "${planTitle}" is now live!`,
+        }
+      : {
+          title: 'Plan approuvé',
+          body: `Ton plan « ${planTitle} » est maintenant en ligne !`,
+        };
   }
   if (reason) {
     return lang === 'en'
-      ? { title: 'Deal not approved', body: `"${planTitle}" was not approved: ${reason}` }
-      : { title: 'Plan non retenu', body: `« ${planTitle} » n’a pas été retenu : ${reason}` };
+      ? {
+          title: 'Deal not approved',
+          body: `"${planTitle}" was not approved: ${reason}`,
+        }
+      : {
+          title: 'Plan non retenu',
+          body: `« ${planTitle} » n’a pas été retenu : ${reason}`,
+        };
   }
   return lang === 'en'
-    ? { title: 'Deal not approved', body: `Your deal "${planTitle}" was not approved by moderation.` }
-    : { title: 'Plan non retenu', body: `Ton plan « ${planTitle} » n’a pas été validé par la modération.` };
+    ? {
+        title: 'Deal not approved',
+        body: `Your deal "${planTitle}" was not approved by moderation.`,
+      }
+    : {
+        title: 'Plan non retenu',
+        body: `Ton plan « ${planTitle} » n’a pas été validé par la modération.`,
+      };
 }

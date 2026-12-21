@@ -3,12 +3,20 @@ jest.mock('web-push', () => ({
   sendNotification: jest.fn(),
 }));
 
-import { NotificationsController, PushController } from './notifications.controller';
+import {
+  NotificationsController,
+  PushController,
+} from './notifications.controller';
 import type { NotificationsService } from './notifications.service';
 
 describe('NotificationsController & PushController authorization (N1)', () => {
   const mockService = {
-    getUserNotifications: jest.fn().mockResolvedValue({ items: [], nextCursor: null, unreadCount: 0, total: 0 }),
+    getUserNotifications: jest.fn().mockResolvedValue({
+      items: [],
+      nextCursor: null,
+      unreadCount: 0,
+      total: 0,
+    }),
     getUnreadCount: jest.fn().mockResolvedValue({ unreadCount: 2 }),
     markRead: jest.fn().mockResolvedValue({ success: true, unreadCount: 0 }),
     getPreferences: jest.fn().mockResolvedValue({ pushEnabled: true }),
@@ -28,22 +36,33 @@ describe('NotificationsController & PushController authorization (N1)', () => {
     const tokenUser = { clerkId: 'clerk_authenticated_user' };
 
     await controller.findAll(tokenUser, 'cursor-1', '1', '20');
-    expect(mockService.getUserNotifications).toHaveBeenCalledWith('clerk_authenticated_user', {
-      cursor: 'cursor-1',
-      page: 1,
-      limit: 20,
-    });
+    expect(mockService.getUserNotifications).toHaveBeenCalledWith(
+      'clerk_authenticated_user',
+      {
+        cursor: 'cursor-1',
+        page: 1,
+        limit: 20,
+      },
+    );
 
     await controller.getUnreadCount(tokenUser);
-    expect(mockService.getUnreadCount).toHaveBeenCalledWith('clerk_authenticated_user');
+    expect(mockService.getUnreadCount).toHaveBeenCalledWith(
+      'clerk_authenticated_user',
+    );
 
     await controller.markRead(tokenUser, { all: true });
-    expect(mockService.markRead).toHaveBeenCalledWith('clerk_authenticated_user', { all: true });
+    expect(mockService.markRead).toHaveBeenCalledWith(
+      'clerk_authenticated_user',
+      { all: true },
+    );
 
     await controller.updatePreferences(tokenUser, { pushEnabled: false });
-    expect(mockService.updatePreferences).toHaveBeenCalledWith('clerk_authenticated_user', {
-      pushEnabled: false,
-    });
+    expect(mockService.updatePreferences).toHaveBeenCalledWith(
+      'clerk_authenticated_user',
+      {
+        pushEnabled: false,
+      },
+    );
   });
 
   it('scopes push subscription lifecycle to token clerkId', async () => {
@@ -55,7 +74,10 @@ describe('NotificationsController & PushController authorization (N1)', () => {
     };
 
     await pushController.subscribe(tokenUser, subDto);
-    expect(mockService.subscribeWebPush).toHaveBeenCalledWith('clerk_authenticated_user', subDto);
+    expect(mockService.subscribeWebPush).toHaveBeenCalledWith(
+      'clerk_authenticated_user',
+      subDto,
+    );
 
     await pushController.unsubscribe(tokenUser, { endpoint: subDto.endpoint });
     expect(mockService.unsubscribeWebPush).toHaveBeenCalledWith(

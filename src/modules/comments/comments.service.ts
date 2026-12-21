@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -47,7 +51,12 @@ export class CommentsService {
 
     const comment = await this.prisma.$transaction(async (tx) => {
       const created = await tx.comment.create({
-        data: { contenu: dto.contenu, planId, userId: user.id, parentId: dto.parentId },
+        data: {
+          contenu: dto.contenu,
+          planId,
+          userId: user.id,
+          parentId: dto.parentId,
+        },
         include: { user: { select: { nom: true, avatarUrl: true } } },
       });
       await tx.plan.update({
@@ -150,14 +159,18 @@ export class CommentsService {
     const user = await this.prisma.findUserByIdOrClerkId(clerkId);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
-    const comment = await this.prisma.comment.findUnique({ where: { id: commentId } });
+    const comment = await this.prisma.comment.findUnique({
+      where: { id: commentId },
+    });
     if (!comment || (planId && comment.planId !== planId)) {
       throw new NotFoundException('Commentaire introuvable');
     }
 
     // Seul l'auteur ou un admin peut supprimer
     if (comment.userId !== user.id && user.role !== 'ADMIN') {
-      throw new ForbiddenException('Vous ne pouvez pas supprimer ce commentaire');
+      throw new ForbiddenException(
+        'Vous ne pouvez pas supprimer ce commentaire',
+      );
     }
 
     // Compter les réponses directes/indirectes supprimées en cascade pour ajuster commentsCount
@@ -170,7 +183,11 @@ export class CommentsService {
     while (added) {
       added = false;
       for (const item of allPlanComments) {
-        if (item.parentId && toDelete.has(item.parentId) && !toDelete.has(item.id)) {
+        if (
+          item.parentId &&
+          toDelete.has(item.parentId) &&
+          !toDelete.has(item.id)
+        ) {
           toDelete.add(item.id);
           added = true;
         }

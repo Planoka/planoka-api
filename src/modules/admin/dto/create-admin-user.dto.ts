@@ -38,7 +38,9 @@ export class CreateAdminUserDto {
   })
   @IsString({ message: 'Le mot de passe doit être une chaîne de caractères' })
   @IsOptional()
-  @MinLength(8, { message: 'Le mot de passe doit contenir au moins 8 caractères' })
+  @MinLength(8, {
+    message: 'Le mot de passe doit contenir au moins 8 caractères',
+  })
   @Matches(/((?=.*\d)|(?=.*\W+))(?![.\n])(?=.*[A-Z])(?=.*[a-z]).*$/, {
     message:
       'Le mot de passe doit contenir au moins une lettre majuscule, une lettre minuscule et un chiffre ou caractère spécial',
@@ -82,7 +84,8 @@ export class CreateAdminUserDto {
   theme?: Theme;
 
   @ApiPropertyOptional({
-    description: 'Identifiant externe Clerk optionnel si le compte est lié à Clerk',
+    description:
+      'Identifiant externe Clerk optionnel si le compte est lié à Clerk',
   })
   @IsString()
   @IsOptional()

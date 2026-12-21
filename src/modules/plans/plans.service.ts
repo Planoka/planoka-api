@@ -1,5 +1,16 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Optional } from '@nestjs/common';
-import { LocationSource, MediaProcessingStatus, PlanMediaType, Prisma } from '@prisma/client';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+  BadRequestException,
+  Optional,
+} from '@nestjs/common';
+import {
+  LocationSource,
+  MediaProcessingStatus,
+  PlanMediaType,
+  Prisma,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { CreatePlanDto } from './dto/create-plan.dto';
@@ -49,7 +60,9 @@ export class PlansService {
 
     const sorted = [...inputs].sort((a, b) => a.position - b.position);
     if (sorted.some((item, index) => item.position !== index)) {
-      throw new BadRequestException('Les positions des médias doivent être uniques et commencer à zéro.');
+      throw new BadRequestException(
+        'Les positions des médias doivent être uniques et commencer à zéro.',
+      );
     }
 
     return sorted.map((item) => ({
@@ -63,12 +76,19 @@ export class PlansService {
 
   private cityCoordinates(ville: string): { lat: number; lng: number } | null {
     const cities: Record<string, { lat: number; lng: number }> = {
-      yaounde: { lat: 3.848, lng: 11.5021 }, douala: { lat: 4.0511, lng: 9.7679 },
-      buea: { lat: 4.156, lng: 9.2413 }, kribi: { lat: 2.9355, lng: 9.9079 },
-      limbe: { lat: 4.0205, lng: 9.1932 }, bafoussam: { lat: 5.4781, lng: 10.4174 },
-      garoua: { lat: 9.3014, lng: 13.3977 }, bertoua: { lat: 4.5773, lng: 13.6846 },
+      yaounde: { lat: 3.848, lng: 11.5021 },
+      douala: { lat: 4.0511, lng: 9.7679 },
+      buea: { lat: 4.156, lng: 9.2413 },
+      kribi: { lat: 2.9355, lng: 9.9079 },
+      limbe: { lat: 4.0205, lng: 9.1932 },
+      bafoussam: { lat: 5.4781, lng: 10.4174 },
+      garoua: { lat: 9.3014, lng: 13.3977 },
+      bertoua: { lat: 4.5773, lng: 13.6846 },
     };
-    const key = ville.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const key = ville
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
     return cities[key] ?? null;
   }
 
@@ -76,7 +96,11 @@ export class PlansService {
     plans: T[],
     viewerClerkId?: string,
     knownViewerId?: string,
-  ): Promise<Array<T & { isBoosted?: boolean; isFavorited?: boolean; viewsCount: number }>> {
+  ): Promise<
+    Array<
+      T & { isBoosted?: boolean; isFavorited?: boolean; viewsCount: number }
+    >
+  > {
     if (plans.length === 0) return [];
     const planIds = plans.map((plan) => plan.id);
 
@@ -92,7 +116,9 @@ export class PlansService {
         where: { planId: { in: planIds }, eventType: 'VIEW' },
         _count: { id: true },
       });
-      const viewsByPlan = new Map(viewRows.map((row) => [row.planId, row._count.id]));
+      const viewsByPlan = new Map(
+        viewRows.map((row) => [row.planId, row._count.id]),
+      );
       return plans.map((plan) => ({
         ...plan,
         viewsCount: viewsByPlan.get(plan.id) ?? 0,
@@ -115,7 +141,9 @@ export class PlansService {
       }),
     ]);
 
-    const viewsByPlan = new Map(viewRows.map((row) => [row.planId, row._count.id]));
+    const viewsByPlan = new Map(
+      viewRows.map((row) => [row.planId, row._count.id]),
+    );
     const boostedSet = new Set(boosts.map((b) => b.planId));
     const favoritedSet = new Set(favorites.map((f) => f.planId));
 
@@ -143,25 +171,39 @@ export class PlansService {
       ? decodeCursor<PlansListCursor>(query.cursor, 'plans')
       : null;
     if (query.search && query.search.length > 100) {
-      throw new BadRequestException('La recherche ne peut pas dépasser 100 caractères.');
+      throw new BadRequestException(
+        'La recherche ne peut pas dépasser 100 caractères.',
+      );
     }
     if (query.ville && query.ville.length > 80) {
-      throw new BadRequestException('La ville ne peut pas dépasser 80 caractères.');
+      throw new BadRequestException(
+        'La ville ne peut pas dépasser 80 caractères.',
+      );
     }
 
     let viewerId: string | undefined;
     let isViewingOwnPlans = false;
     if (query.viewerClerkId) {
-      const viewer = await this.prisma.findUserByIdOrClerkId(query.viewerClerkId);
+      const viewer = await this.prisma.findUserByIdOrClerkId(
+        query.viewerClerkId,
+      );
       viewerId = viewer?.id;
-      isViewingOwnPlans = Boolean(query.userId && viewer && viewer.id === query.userId);
+      isViewingOwnPlans = Boolean(
+        query.userId && viewer && viewer.id === query.userId,
+      );
     }
 
     // Fast path on PlanCard (no joins, keyset cursor pagination)
-    if (!isViewingOwnPlans && !query.favoritedBy && !query.boostedBy && !query.search) {
+    if (
+      !isViewingOwnPlans &&
+      !query.favoritedBy &&
+      !query.boostedBy &&
+      !query.search
+    ) {
       const cardWhere: Prisma.PlanCardWhereInput = {};
       if (query.userId) cardWhere.authorId = query.userId;
-      if (query.ville) cardWhere.city = { contains: query.ville, mode: 'insensitive' };
+      if (query.ville)
+        cardWhere.city = { contains: query.ville, mode: 'insensitive' };
       if (query.categoryId) {
         const cat = await this.prisma.category.findFirst({
           where: { OR: [{ id: query.categoryId }, { slug: query.categoryId }] },
@@ -198,7 +240,10 @@ export class PlansService {
           this.planCards.mapCardToResponse(
             card,
             viewerId
-              ? (viewerStateMap.get(card.planId) ?? { isBoosted: false, isFavorited: false })
+              ? (viewerStateMap.get(card.planId) ?? {
+                  isBoosted: false,
+                  isFavorited: false,
+                })
               : undefined,
           ),
         ),
@@ -212,7 +257,9 @@ export class PlansService {
       : { status: 'ACTIVE' };
 
     if (query.categoryId) {
-      where.categories = { some: { OR: [{ id: query.categoryId }, { slug: query.categoryId }] } };
+      where.categories = {
+        some: { OR: [{ id: query.categoryId }, { slug: query.categoryId }] },
+      };
     }
     if (query.ville) {
       where.ville = { contains: query.ville, mode: 'insensitive' };
@@ -225,7 +272,8 @@ export class PlansService {
       ];
     }
     if (query.userId) where.userId = query.userId;
-    if (query.favoritedBy) where.favorites = { some: { userId: query.favoritedBy } };
+    if (query.favoritedBy)
+      where.favorites = { some: { userId: query.favoritedBy } };
     if (query.boostedBy) where.boosts = { some: { userId: query.boostedBy } };
 
     if (decoded) {
@@ -259,7 +307,11 @@ export class PlansService {
       dt: new Date(last.createdAt).toISOString(),
       id: last.id,
     }));
-    const items = await this.attachViewerState(page.items, query.viewerClerkId, viewerId);
+    const items = await this.attachViewerState(
+      page.items,
+      query.viewerClerkId,
+      viewerId,
+    );
 
     return {
       items,
@@ -273,10 +325,18 @@ export class PlansService {
     if (!user) throw new NotFoundException('Utilisateur introuvable');
     const hasLatitude = typeof dto.latitude === 'number';
     const hasLongitude = typeof dto.longitude === 'number';
-    const locationWasProvided = dto.latitude !== undefined || dto.longitude !== undefined;
-    const coordinatesWereCleared = dto.latitude === null && dto.longitude === null;
-    if (locationWasProvided && !(hasLatitude && hasLongitude) && !coordinatesWereCleared) {
-      throw new BadRequestException('latitude et longitude doivent être fournies ensemble.');
+    const locationWasProvided =
+      dto.latitude !== undefined || dto.longitude !== undefined;
+    const coordinatesWereCleared =
+      dto.latitude === null && dto.longitude === null;
+    if (
+      locationWasProvided &&
+      !(hasLatitude && hasLongitude) &&
+      !coordinatesWereCleared
+    ) {
+      throw new BadRequestException(
+        'latitude et longitude doivent être fournies ensemble.',
+      );
     }
 
     const media = this.normalizeMedia(dto.media);
@@ -296,7 +356,9 @@ export class PlansService {
     });
 
     const hasGpsCoordinates = hasLatitude && hasLongitude;
-    const cityLocation = hasGpsCoordinates ? null : this.cityCoordinates(dto.ville);
+    const cityLocation = hasGpsCoordinates
+      ? null
+      : this.cityCoordinates(dto.ville);
 
     const plan = await this.prisma.$transaction(async (tx) => {
       const created = await tx.plan.create({
@@ -308,7 +370,9 @@ export class PlansService {
           whatsapp: dto.whatsapp?.trim() || null,
           latitude: dto.latitude ?? cityLocation?.lat ?? null,
           longitude: dto.longitude ?? cityLocation?.lng ?? null,
-          locationSource: hasGpsCoordinates ? LocationSource.GPS : LocationSource.CITY,
+          locationSource: hasGpsCoordinates
+            ? LocationSource.GPS
+            : LocationSource.CITY,
           status: 'ACTIVE',
           showInReels: dto.showInReels ?? true,
           ...eligibility,
@@ -349,16 +413,27 @@ export class PlansService {
           _count: { select: { favorites: true, comments: true, boosts: true } },
         },
       }),
-      clerkId ? this.prisma.findUserByIdOrClerkId(clerkId) : Promise.resolve(null),
+      clerkId
+        ? this.prisma.findUserByIdOrClerkId(clerkId)
+        : Promise.resolve(null),
     ]);
 
     if (!plan) throw new NotFoundException('Plan introuvable');
     if (plan.status !== 'ACTIVE') {
-      if (!viewer || (plan.userId !== viewer.id && viewer.role !== 'ADMIN' && viewer.role !== 'MODERATOR')) {
+      if (
+        !viewer ||
+        (plan.userId !== viewer.id &&
+          viewer.role !== 'ADMIN' &&
+          viewer.role !== 'MODERATOR')
+      ) {
         throw new NotFoundException('Plan introuvable');
       }
     }
-    const [enriched] = await this.attachViewerState([plan], clerkId, viewer?.id);
+    const [enriched] = await this.attachViewerState(
+      [plan],
+      clerkId,
+      viewer?.id,
+    );
     return enriched;
   }
 
@@ -373,30 +448,38 @@ export class PlansService {
     if (!plan) throw new NotFoundException('Plan introuvable');
 
     if (plan.userId !== user.id) {
-      throw new ForbiddenException('Vous n\'êtes pas l\'auteur de ce plan');
+      throw new ForbiddenException("Vous n'êtes pas l'auteur de ce plan");
     }
 
-    const locationWasProvided = dto.latitude !== undefined || dto.longitude !== undefined;
+    const locationWasProvided =
+      dto.latitude !== undefined || dto.longitude !== undefined;
     const hasLatitude = typeof dto.latitude === 'number';
     const hasLongitude = typeof dto.longitude === 'number';
-    const coordinatesWereCleared = dto.latitude === null && dto.longitude === null;
+    const coordinatesWereCleared =
+      dto.latitude === null && dto.longitude === null;
     if (
       locationWasProvided &&
       !(hasLatitude && hasLongitude) &&
       !coordinatesWereCleared
     ) {
-      throw new BadRequestException('latitude et longitude doivent être fournies ensemble.');
+      throw new BadRequestException(
+        'latitude et longitude doivent être fournies ensemble.',
+      );
     }
 
     const cityChangedWithoutGps =
-      dto.ville !== undefined && !locationWasProvided && plan.locationSource === LocationSource.CITY;
+      dto.ville !== undefined &&
+      !locationWasProvided &&
+      plan.locationSource === LocationSource.CITY;
     const useCityLocation = coordinatesWereCleared || cityChangedWithoutGps;
     const cityLocation = useCityLocation
       ? this.cityCoordinates(dto.ville ?? plan.ville)
       : null;
 
-    const media = dto.media === undefined ? undefined : this.normalizeMedia(dto.media);
-    const config = media === undefined ? null : await this.configuration.getConfiguration();
+    const media =
+      dto.media === undefined ? undefined : this.normalizeMedia(dto.media);
+    const config =
+      media === undefined ? null : await this.configuration.getConfiguration();
     const eligibility =
       media === undefined
         ? undefined
@@ -407,10 +490,16 @@ export class PlansService {
 
     const updateData: Prisma.PlanUpdateInput = {
       ...(dto.titre !== undefined ? { titre: dto.titre } : {}),
-      ...(dto.description !== undefined ? { description: dto.description } : {}),
+      ...(dto.description !== undefined
+        ? { description: dto.description }
+        : {}),
       ...(dto.ville !== undefined ? { ville: dto.ville } : {}),
-      ...(dto.budget !== undefined ? { budget: dto.budget?.trim() || null } : {}),
-      ...(dto.whatsapp !== undefined ? { whatsapp: dto.whatsapp?.trim() || null } : {}),
+      ...(dto.budget !== undefined
+        ? { budget: dto.budget?.trim() || null }
+        : {}),
+      ...(dto.whatsapp !== undefined
+        ? { whatsapp: dto.whatsapp?.trim() || null }
+        : {}),
       ...(hasLatitude && hasLongitude
         ? {
             latitude: dto.latitude,
@@ -424,7 +513,9 @@ export class PlansService {
               locationSource: LocationSource.CITY,
             }
           : {}),
-      ...(dto.showInReels !== undefined ? { showInReels: dto.showInReels } : {}),
+      ...(dto.showInReels !== undefined
+        ? { showInReels: dto.showInReels }
+        : {}),
       ...(eligibility ?? {}),
       ...(media === undefined
         ? {}
@@ -458,9 +549,11 @@ export class PlansService {
 
     const plan = await this.prisma.plan.findUnique({ where: { id } });
     if (!plan) throw new NotFoundException('Plan introuvable');
-    
+
     if (plan.userId !== user.id && user.role !== 'ADMIN') {
-      throw new ForbiddenException('Vous n\'avez pas les droits pour supprimer ce plan');
+      throw new ForbiddenException(
+        "Vous n'avez pas les droits pour supprimer ce plan",
+      );
     }
 
     await this.prisma.$transaction(async (tx) => {
@@ -475,7 +568,13 @@ export class PlansService {
   }
 
   async mapSearch(
-    query: { q?: string; ville?: string; categoryId?: string; cursor?: string; limit?: number },
+    query: {
+      q?: string;
+      ville?: string;
+      categoryId?: string;
+      cursor?: string;
+      limit?: number;
+    },
     viewerClerkId?: string,
   ) {
     const result = await this.findAll({

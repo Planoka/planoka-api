@@ -13,18 +13,21 @@ export class CategoriesService {
   ) {}
 
   async findAll() {
-    return this.redis.getOrSet(CATEGORIES_CACHE_KEY, CATEGORIES_TTL_SECONDS, () =>
-      this.prisma.category.findMany({
-        select: {
-          id: true,
-          nomFr: true,
-          nomEn: true,
-          slug: true,
-          icone: true,
-          couleur: true,
-        },
-        orderBy: { nomFr: 'asc' },
-      }),
+    return this.redis.getOrSet(
+      CATEGORIES_CACHE_KEY,
+      CATEGORIES_TTL_SECONDS,
+      () =>
+        this.prisma.category.findMany({
+          select: {
+            id: true,
+            nomFr: true,
+            nomEn: true,
+            slug: true,
+            icone: true,
+            couleur: true,
+          },
+          orderBy: { nomFr: 'asc' },
+        }),
     );
   }
 }

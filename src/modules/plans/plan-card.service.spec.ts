@@ -1,5 +1,14 @@
-import { PlanCardService, buildExcerpt, computePlanPopularity } from './plan-card.service';
-import { MediaProcessingStatus, PlanCardMediaKind, PlanMediaType, ReelFormat } from '@prisma/client';
+import {
+  PlanCardService,
+  buildExcerpt,
+  computePlanPopularity,
+} from './plan-card.service';
+import {
+  MediaProcessingStatus,
+  PlanCardMediaKind,
+  PlanMediaType,
+  ReelFormat,
+} from '@prisma/client';
 
 describe('PlanCardService', () => {
   it('truncates excerpt to 140 characters collapsing whitespace', () => {
@@ -95,7 +104,10 @@ describe('PlanCardService', () => {
     const prisma = { planCard: { updateMany } } as never;
     const service = new PlanCardService(prisma);
 
-    await service.adjustCounters(prisma, 'plan-1', { boosts: 1, favorites: -1 });
+    await service.adjustCounters(prisma, 'plan-1', {
+      boosts: 1,
+      favorites: -1,
+    });
     expect(updateMany).toHaveBeenCalledWith({
       where: { planId: 'plan-1' },
       data: {

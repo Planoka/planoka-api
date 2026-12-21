@@ -58,10 +58,19 @@ export class AdminController {
     description:
       'Authentifie un compte ADMIN avec son adresse email et mot de passe hashé. Protégé contre les attaques par force brute (verrouillage temporaire après 5 échecs).',
   })
-  @ApiResponse({ status: 200, description: 'Connexion réussie, retourne le token JWT et le profil admin.' })
+  @ApiResponse({
+    status: 200,
+    description: 'Connexion réussie, retourne le token JWT et le profil admin.',
+  })
   @ApiResponse({ status: 401, description: 'Email ou mot de passe incorrect.' })
-  @ApiResponse({ status: 403, description: 'Compte non-administrateur refusé.' })
-  @ApiResponse({ status: 429, description: 'Trop de tentatives infructueuses (rate limiting).' })
+  @ApiResponse({
+    status: 403,
+    description: 'Compte non-administrateur refusé.',
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Trop de tentatives infructueuses (rate limiting).',
+  })
   async login(@Body() body: AdminLoginDto, @Ip() ip: string) {
     return this.adminService.login(body, ip);
   }
@@ -70,7 +79,10 @@ export class AdminController {
   @Roles('ADMIN', 'MODERATOR')
   @ApiBearerAuth('Clerk JWT')
   @ApiOperation({ summary: 'Récupérer le profil de l’administrateur connecté' })
-  @ApiResponse({ status: 200, description: 'Profil de l’administrateur courant.' })
+  @ApiResponse({
+    status: 200,
+    description: 'Profil de l’administrateur courant.',
+  })
   async getMe(@CurrentUser() admin: AuthenticatedUser) {
     return this.adminService.getMe(admin.id);
   }
@@ -78,7 +90,9 @@ export class AdminController {
   @Patch('me')
   @Roles('ADMIN', 'MODERATOR')
   @ApiBearerAuth('Clerk JWT')
-  @ApiOperation({ summary: 'Mettre à jour le profil de l’administrateur connecté' })
+  @ApiOperation({
+    summary: 'Mettre à jour le profil de l’administrateur connecté',
+  })
   async updateMe(
     @CurrentUser() admin: AuthenticatedUser,
     @Body() dto: UpdateAdminMeDto,
@@ -89,7 +103,9 @@ export class AdminController {
   @Patch('me/password')
   @Roles('ADMIN', 'MODERATOR')
   @ApiBearerAuth('Clerk JWT')
-  @ApiOperation({ summary: 'Modifier le mot de passe de l’administrateur connecté' })
+  @ApiOperation({
+    summary: 'Modifier le mot de passe de l’administrateur connecté',
+  })
   async changePassword(
     @CurrentUser() admin: AuthenticatedUser,
     @Body() dto: ChangeAdminPasswordDto,
@@ -107,7 +123,10 @@ export class AdminController {
       'Permet à un administrateur de créer un compte utilisateur dans le système (USER, MODERATOR ou ADMIN) avec ou sans mot de passe local.',
   })
   @ApiResponse({ status: 201, description: 'Utilisateur créé avec succès.' })
-  @ApiResponse({ status: 409, description: 'Email ou identifiant Clerk déjà utilisé.' })
+  @ApiResponse({
+    status: 409,
+    description: 'Email ou identifiant Clerk déjà utilisé.',
+  })
   async createUser(@Body() dto: CreateAdminUserDto) {
     return this.adminService.createUser(dto);
   }
@@ -118,7 +137,11 @@ export class AdminController {
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'limit', required: false, example: 20 })
   @ApiQuery({ name: 'role', required: false, enum: Role })
-  @ApiQuery({ name: 'search', required: false, description: 'Recherche par nom ou email' })
+  @ApiQuery({
+    name: 'search',
+    required: false,
+    description: 'Recherche par nom ou email',
+  })
   async getUsers(
     @Query('page') page = '1',
     @Query('limit') limit = '20',
@@ -133,7 +156,10 @@ export class AdminController {
   @Get('users/:id')
   @ApiBearerAuth('Clerk JWT')
   @ApiOperation({ summary: 'Détails complets d’un utilisateur par son ID' })
-  @ApiResponse({ status: 200, description: 'Informations détaillées de l’utilisateur.' })
+  @ApiResponse({
+    status: 200,
+    description: 'Informations détaillées de l’utilisateur.',
+  })
   @ApiResponse({ status: 404, description: 'Utilisateur introuvable.' })
   async getUserById(@Param('id') id: string) {
     return this.adminService.getUserById(id);
@@ -147,7 +173,10 @@ export class AdminController {
       'Modifie le rôle d’un utilisateur dans le système (USER, MODERATOR, ADMIN). Empêche l’auto-rétrogradation de l’administrateur courant.',
   })
   @ApiResponse({ status: 200, description: 'Rôle mis à jour avec succès.' })
-  @ApiResponse({ status: 400, description: 'Tentative d’auto-rétrogradation refusée.' })
+  @ApiResponse({
+    status: 400,
+    description: 'Tentative d’auto-rétrogradation refusée.',
+  })
   @ApiResponse({ status: 404, description: 'Utilisateur introuvable.' })
   async assignRole(
     @Param('id') id: string,
@@ -159,7 +188,9 @@ export class AdminController {
 
   @Patch('users/:id')
   @ApiBearerAuth('Clerk JWT')
-  @ApiOperation({ summary: 'Modifier les informations ou le rôle d’un utilisateur' })
+  @ApiOperation({
+    summary: 'Modifier les informations ou le rôle d’un utilisateur',
+  })
   async updateUser(
     @Param('id') id: string,
     @Body() dto: UpdateAdminUserDto,
@@ -172,7 +203,10 @@ export class AdminController {
   @ApiBearerAuth('Clerk JWT')
   @ApiOperation({ summary: 'Supprimer définitivement un utilisateur' })
   @ApiResponse({ status: 200, description: 'Utilisateur supprimé.' })
-  @ApiResponse({ status: 400, description: 'Tentative de suppression de son propre compte refusée.' })
+  @ApiResponse({
+    status: 400,
+    description: 'Tentative de suppression de son propre compte refusée.',
+  })
   @ApiResponse({ status: 404, description: 'Utilisateur introuvable.' })
   async deleteUser(
     @Param('id') id: string,
@@ -201,13 +235,19 @@ export class AdminController {
   @Patch('reports/:id')
   @Roles('ADMIN', 'MODERATOR')
   @ApiBearerAuth('Clerk JWT')
-  @ApiOperation({ summary: 'Traiter un signalement (résoudre, écarter, ou rejeter le plan)' })
+  @ApiOperation({
+    summary: 'Traiter un signalement (résoudre, écarter, ou rejeter le plan)',
+  })
   updateReport(
     @Param('id') id: string,
-    @Body() body: { status: 'PENDING' | 'RESOLVED' | 'DISMISSED'; rejectPlan?: boolean },
+    @Body()
+    body: {
+      status: 'PENDING' | 'RESOLVED' | 'DISMISSED';
+      rejectPlan?: boolean;
+    },
     @CurrentUser() admin: AuthenticatedUser,
   ) {
-    return this.adminService.updateReport(id, body as never, admin);
+    return this.adminService.updateReport(id, body, admin);
   }
 
   @Get('logs')
@@ -236,7 +276,9 @@ export class AdminController {
   // ─── Utilisateurs actifs en ce moment ─────────────────────────
   @Get('stats/sessions/active')
   @ApiBearerAuth('Clerk JWT')
-  @ApiOperation({ summary: 'Utilisateurs actifs dans les 10 dernières minutes' })
+  @ApiOperation({
+    summary: 'Utilisateurs actifs dans les 10 dernières minutes',
+  })
   getActiveUsers() {
     return this.adminService.getActiveUsers();
   }
@@ -257,7 +299,9 @@ export class AdminController {
 
   @Patch('feed/config')
   @ApiBearerAuth('Clerk JWT')
-  @ApiOperation({ summary: 'Mettre à jour la configuration du feed et des Reels' })
+  @ApiOperation({
+    summary: 'Mettre à jour la configuration du feed et des Reels',
+  })
   updateFeedConfiguration(
     @Body() body: unknown,
     @CurrentUser() admin: AuthenticatedUser,
@@ -277,24 +321,24 @@ export class AdminController {
     @Query('format') format?: string,
     @Query('search') search?: string,
   ) {
-    if (
-      format &&
-      !Object.values(ReelFormat).includes(format as ReelFormat)
-    ) {
+    if (format && !Object.values(ReelFormat).includes(format as ReelFormat)) {
       throw new BadRequestException('format invalide.');
     }
     return this.redis.runAdminDatabaseQueue(() =>
-      this.adminService.getPlans(+page, +limit, status, format as ReelFormat | undefined, search),
+      this.adminService.getPlans(
+        +page,
+        +limit,
+        status,
+        format as ReelFormat | undefined,
+        search,
+      ),
     );
   }
 
   @Delete('plans/:id')
   @ApiBearerAuth('Clerk JWT')
   @ApiOperation({ summary: 'Supprimer définitivement un plan' })
-  deletePlan(
-    @Param('id') id: string,
-    @CurrentUser() admin: AuthenticatedUser,
-  ) {
+  deletePlan(@Param('id') id: string, @CurrentUser() admin: AuthenticatedUser) {
     return this.adminService.deletePlan(id, admin);
   }
 
@@ -303,7 +347,14 @@ export class AdminController {
   @ApiBearerAuth('Clerk JWT')
   @ApiOperation({ summary: 'Créer une nouvelle catégorie' })
   createCategory(
-    @Body() body: { nomFr: string; nomEn: string; slug?: string; icone?: string; couleur?: string },
+    @Body()
+    body: {
+      nomFr: string;
+      nomEn: string;
+      slug?: string;
+      icone?: string;
+      couleur?: string;
+    },
     @CurrentUser() admin: AuthenticatedUser,
   ) {
     return this.adminService.createCategory(body, admin);
@@ -314,7 +365,14 @@ export class AdminController {
   @ApiOperation({ summary: 'Modifier une catégorie existante' })
   updateCategory(
     @Param('id') id: string,
-    @Body() body: { nomFr?: string; nomEn?: string; slug?: string; icone?: string; couleur?: string },
+    @Body()
+    body: {
+      nomFr?: string;
+      nomEn?: string;
+      slug?: string;
+      icone?: string;
+      couleur?: string;
+    },
     @CurrentUser() admin: AuthenticatedUser,
   ) {
     return this.adminService.updateCategory(id, body, admin);
@@ -360,7 +418,9 @@ export class AdminController {
 
   @Delete('events/cleanup')
   @ApiBearerAuth('Clerk JWT')
-  @ApiOperation({ summary: 'Purger les événements utilisateur de plus de 90 jours' })
+  @ApiOperation({
+    summary: 'Purger les événements utilisateur de plus de 90 jours',
+  })
   cleanupOldEvents(@CurrentUser() admin: AuthenticatedUser) {
     return this.adminService.cleanupOldEvents(90, admin);
   }

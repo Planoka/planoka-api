@@ -45,18 +45,25 @@ export class AuthController {
 
     const clerkSecretKey = process.env.CLERK_SECRET_KEY;
     if (!clerkSecretKey) {
-      throw new ServiceUnavailableException('Le service Clerk n’est pas configuré.');
+      throw new ServiceUnavailableException(
+        'Le service Clerk n’est pas configuré.',
+      );
     }
     const clerkClient = createClerkClient({ secretKey: clerkSecretKey });
     const clerkUser = await clerkClient.users.getUser(user.clerkId);
-    const email = clerkUser.emailAddresses?.[0]?.emailAddress?.trim().toLowerCase();
+    const email = clerkUser.emailAddresses?.[0]?.emailAddress
+      ?.trim()
+      .toLowerCase();
     if (!email) {
-      throw new BadRequestException('Un compte Planoka doit disposer d’une adresse e-mail.');
+      throw new BadRequestException(
+        'Un compte Planoka doit disposer d’une adresse e-mail.',
+      );
     }
 
     const firstName = clerkUser.firstName || '';
     const lastName = clerkUser.lastName || '';
-    const nom = `${firstName} ${lastName}`.trim() || clerkUser.username || 'Utilisateur';
+    const nom =
+      `${firstName} ${lastName}`.trim() || clerkUser.username || 'Utilisateur';
     const avatarUrl = clerkUser.imageUrl || null;
 
     const existingByEmail = await this.prisma.user.findUnique({

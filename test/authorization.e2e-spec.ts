@@ -18,7 +18,9 @@ const FORBIDDEN_PUBLIC_FIELDS = [
 
 function assertNoForbiddenFields(obj: unknown, path = 'root') {
   if (Array.isArray(obj)) {
-    obj.forEach((item, idx) => assertNoForbiddenFields(item, `${path}[${idx}]`));
+    obj.forEach((item, idx) =>
+      assertNoForbiddenFields(item, `${path}[${idx}]`),
+    );
     return;
   }
   if (obj && typeof obj === 'object') {
@@ -34,16 +36,47 @@ function assertNoForbiddenFields(obj: unknown, path = 'root') {
 describe('Authorization Matrix & Data Exposure Contract (e2e)', () => {
   let app: INestApplication;
 
-  const mockUsers: Record<string, { id: string; clerkId: string; role: 'USER' | 'MODERATOR' | 'ADMIN'; nom: string }> = {
-    'token-user-a': { id: 'user-a-id', clerkId: 'clerk-a', role: 'USER', nom: 'User A' },
-    'token-user-b': { id: 'user-b-id', clerkId: 'clerk-b', role: 'USER', nom: 'User B' },
-    'token-moderator': { id: 'mod-id', clerkId: 'clerk-mod', role: 'MODERATOR', nom: 'Moderator' },
-    'token-admin': { id: 'admin-id', clerkId: 'clerk-admin', role: 'ADMIN', nom: 'Admin' },
+  const mockUsers: Record<
+    string,
+    {
+      id: string;
+      clerkId: string;
+      role: 'USER' | 'MODERATOR' | 'ADMIN';
+      nom: string;
+    }
+  > = {
+    'token-user-a': {
+      id: 'user-a-id',
+      clerkId: 'clerk-a',
+      role: 'USER',
+      nom: 'User A',
+    },
+    'token-user-b': {
+      id: 'user-b-id',
+      clerkId: 'clerk-b',
+      role: 'USER',
+      nom: 'User B',
+    },
+    'token-moderator': {
+      id: 'mod-id',
+      clerkId: 'clerk-mod',
+      role: 'MODERATOR',
+      nom: 'Moderator',
+    },
+    'token-admin': {
+      id: 'admin-id',
+      clerkId: 'clerk-admin',
+      role: 'ADMIN',
+      nom: 'Admin',
+    },
   };
 
   const mockPrisma = {
-    findUserByIdOrClerkId: jest.fn(async (idOrClerk: string) =>
-      Object.values(mockUsers).find((u) => u.id === idOrClerk || u.clerkId === idOrClerk) ?? null,
+    findUserByIdOrClerkId: jest.fn(
+      async (idOrClerk: string) =>
+        Object.values(mockUsers).find(
+          (u) => u.id === idOrClerk || u.clerkId === idOrClerk,
+        ) ?? null,
     ),
     user: {
       findUnique: jest.fn(async ({ where }: { where: { id?: string } }) => {
@@ -96,9 +129,14 @@ describe('Authorization Matrix & Data Exposure Contract (e2e)', () => {
       .useValue(mockPrisma)
       .overrideGuard(ClerkGuard)
       .useValue({
-        canActivate: (ctx: { switchToHttp: () => { getRequest: () => Record<string, unknown> } }) => {
+        canActivate: (ctx: {
+          switchToHttp: () => { getRequest: () => Record<string, unknown> };
+        }) => {
           const req = ctx.switchToHttp().getRequest();
-          const headers = (req.headers ?? {}) as Record<string, string | undefined>;
+          const headers = (req.headers ?? {}) as Record<
+            string,
+            string | undefined
+          >;
           const auth = headers.authorization ?? '';
           const token = auth.replace(/^Bearer\s+/i, '').trim();
           if (token && mockUsers[token]) {
@@ -106,12 +144,18 @@ describe('Authorization Matrix & Data Exposure Contract (e2e)', () => {
             return true;
           }
           // Public routes still pass without user; protected routes fail in RolesGuard or controller
-          return !req.url?.toString().includes('/admin/') && !req.url?.toString().includes('/users/me');
+          return (
+            !req.url?.toString().includes('/admin/') &&
+            !req.url?.toString().includes('/users/me')
+          );
         },
       })
       .overrideGuard(RolesGuard)
       .useValue({
-        canActivate: (ctx: { switchToHttp: () => { getRequest: () => Record<string, unknown> }; getHandler: () => unknown }) => {
+        canActivate: (ctx: {
+          switchToHttp: () => { getRequest: () => Record<string, unknown> };
+          getHandler: () => unknown;
+        }) => {
           const req = ctx.switchToHttp().getRequest();
           const url = String(req.url ?? '');
           const user = req.user as { role?: string } | undefined;
@@ -128,7 +172,13 @@ describe('Authorization Matrix & Data Exposure Contract (e2e)', () => {
 
     app = moduleFixture.createNestApplication();
     app.setGlobalPrefix('api');
-    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
+    );
     await app.init();
   });
 
@@ -166,13 +216,13 @@ describe('Authorization Matrix & Data Exposure Contract (e2e)', () => {
   });
 
   it('enforces limit <= 50 cap on GET /api/plans', async () => {
-    await request(app.getHttpServer())
-      .get('/api/plans?limit=100')
-      .expect(400);
+    await request(app.getHttpServer()).get('/api/plans?limit=100').expect(400);
   });
 
   it('never exposes forbidden fields on GET /api/users/:id', async () => {
-    const res = await request(app.getHttpServer()).get('/api/users/user-a-id').expect(200);
+    const res = await request(app.getHttpServer())
+      .get('/api/users/user-a-id')
+      .expect(200);
     assertNoForbiddenFields(res.body);
   });
 });

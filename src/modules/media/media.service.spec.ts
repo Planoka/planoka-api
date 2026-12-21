@@ -17,8 +17,8 @@ describe('MediaService', () => {
   });
 
   it('rejects invalid owner identifiers when requesting upload signature', () => {
-    expect(() => service.getUploadSignature('../current-user', 'image')).toThrow(
-      'Identifiant utilisateur invalide',
-    );
+    expect(() =>
+      service.getUploadSignature('../current-user', 'image'),
+    ).toThrow('Identifiant utilisateur invalide');
   });
 });
