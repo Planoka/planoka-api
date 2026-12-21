@@ -12,20 +12,20 @@ export class ReelsController {
   constructor(private readonly reelsService: ReelsService) {}
 
   @Get('feed')
-  @ApiQuery({ name: 'limit', required: false, example: 8 })
+  @ApiQuery({ name: 'limit', required: false, example: 5 })
   @ApiQuery({ name: 'sessionId', required: false })
-  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'cursor', required: false })
   async getFeed(
     @CurrentUser() user: { clerkId: string },
     @Res({ passthrough: true }) response: Response,
     @Query('limit') limit?: string,
     @Query('sessionId') sessionId?: string,
-    @Query('page') page?: string,
+    @Query('cursor') cursor?: string,
   ) {
     const result = await this.reelsService.getFeed(user.clerkId, {
-      limit: limit === undefined ? undefined : Number(limit),
+      limit: limit === undefined || limit === '' ? undefined : Number(limit),
       sessionId,
-      page: page === undefined ? undefined : Number(page),
+      cursor,
     });
     response.setHeader('X-Feed-Session-Id', result.sessionId);
     return result;

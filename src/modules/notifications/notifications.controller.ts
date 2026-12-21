@@ -57,13 +57,11 @@ export class NotificationsController {
   findAll(
     @CurrentUser() user: { clerkId: string },
     @Query('cursor') cursor?: string,
-    @Query('page') page = '1',
-    @Query('limit') limit = '20',
+    @Query('limit') limit?: string,
   ) {
     return this.notificationsService.getUserNotifications(user.clerkId, {
       cursor,
-      page: Number(page) || 1,
-      limit: Number(limit) || 20,
+      limit: limit === undefined || limit === '' ? undefined : Number(limit),
     });
   }
 

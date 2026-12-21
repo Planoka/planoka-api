@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Patch, Delete } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Patch, Delete, Query } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Public } from '../auth/roles.decorator';
@@ -35,8 +35,15 @@ export class UsersController {
 
   // L'ordre est important : 'me/favorites' doit être AVANT ':id'
   @Get('me/favorites')
-  getMyFavorites(@CurrentUser() user: { clerkId: string }) {
-    return this.usersService.getMyFavorites(user.clerkId);
+  getMyFavorites(
+    @CurrentUser() user: { clerkId: string },
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.usersService.getMyFavorites(user.clerkId, {
+      cursor,
+      limit: limit === undefined || limit === '' ? undefined : Number(limit),
+    });
   }
 
   @Post('me/interests')
@@ -71,6 +78,34 @@ export class UsersController {
     @Param('id') targetUserId: string,
   ) {
     return this.usersService.toggleFollow(user.clerkId, targetUserId);
+  }
+
+  @Get(':id/followers')
+  @Public()
+  @PublicCache(60, 300)
+  getFollowers(
+    @Param('id') id: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.usersService.getFollowers(id, {
+      cursor,
+      limit: limit === undefined || limit === '' ? undefined : Number(limit),
+    });
+  }
+
+  @Get(':id/following')
+  @Public()
+  @PublicCache(60, 300)
+  getFollowing(
+    @Param('id') id: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.usersService.getFollowing(id, {
+      cursor,
+      limit: limit === undefined || limit === '' ? undefined : Number(limit),
+    });
   }
 
   // Profil public — doit être en DERNIER pour ne pas écraser les routes 'me/...'

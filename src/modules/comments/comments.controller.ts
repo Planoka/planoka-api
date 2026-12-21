@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Delete } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Delete, Query } from '@nestjs/common';
 import { CommentsService } from './comments.service';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -22,8 +22,15 @@ export class CommentsController {
 
   @Public()
   @Get()
-  findAll(@Param('planId') planId: string) {
-    return this.commentsService.findByPlan(planId);
+  findAll(
+    @Param('planId') planId: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.commentsService.findByPlan(planId, {
+      cursor,
+      limit: limit === undefined || limit === '' ? undefined : Number(limit),
+    });
   }
 
   // DELETE /api/plans/:planId/comments/:commentId

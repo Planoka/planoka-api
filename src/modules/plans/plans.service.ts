@@ -8,6 +8,18 @@ import { assertExclusiveMedia, computeReelFormat } from './reel-format';
 import { FeedConfigurationService } from '../feed/feed-config.service';
 import { MediaService } from '../media/media.service';
 import { PlanCardService } from './plan-card.service';
+import {
+  BaseCursorPayload,
+  buildCursorPage,
+  decodeCursor,
+  parseBoundedLimit,
+} from '../../common/pagination/cursor';
+
+interface PlansListCursor extends BaseCursorPayload {
+  k: 'plans';
+  dt: string;
+  id: string;
+}
 
 @Injectable()
 export class PlansService {
@@ -113,7 +125,7 @@ export class PlansService {
   }
 
   async findAll(query: {
-    page?: number;
+    cursor?: string;
     limit?: number;
     categoryId?: string;
     ville?: string;
@@ -123,23 +135,16 @@ export class PlansService {
     search?: string;
     viewerClerkId?: string;
   }) {
-    const page =
-      query.page === undefined || Number.isNaN(query.page) ? 1 : Number(query.page);
-    const limit =
-      query.limit === undefined || Number.isNaN(query.limit) ? 20 : Number(query.limit);
-    if (!Number.isSafeInteger(page) || page < 1 || page > 10_000) {
-      throw new BadRequestException('page doit être compris entre 1 et 10000.');
-    }
-    if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
-      throw new BadRequestException('limit doit être compris entre 1 et 50.');
-    }
+    const limit = parseBoundedLimit(query.limit, 24, 50);
+    const decoded = query.cursor
+      ? decodeCursor<PlansListCursor>(query.cursor, 'plans')
+      : null;
     if (query.search && query.search.length > 100) {
       throw new BadRequestException('La recherche ne peut pas dépasser 100 caractères.');
     }
     if (query.ville && query.ville.length > 80) {
       throw new BadRequestException('La ville ne peut pas dépasser 80 caractères.');
     }
-    const skip = (page - 1) * limit;
 
     let viewerId: string | undefined;
     let isViewingOwnPlans = false;
@@ -149,7 +154,7 @@ export class PlansService {
       isViewingOwnPlans = Boolean(query.userId && viewer && viewer.id === query.userId);
     }
 
-    // Fast path on PlanCard (no joins) for public ACTIVE lists by author / category / city
+    // Fast path on PlanCard (no joins, keyset cursor pagination)
     if (!isViewingOwnPlans && !query.favoritedBy && !query.boostedBy && !query.search) {
       const cardWhere: Prisma.PlanCardWhereInput = {};
       if (query.userId) cardWhere.authorId = query.userId;
@@ -160,35 +165,42 @@ export class PlansService {
           select: { id: true },
         });
         if (!cat) {
-          return { data: [], meta: { total: 0, page, lastPage: 0 } };
+          return { items: [], nextCursor: null, hasMore: false };
         }
         cardWhere.categoryIds = { has: cat.id };
       }
-      const cards = await this.prisma.planCard.findMany({
+      if (decoded) {
+        const cursorDate = new Date(decoded.dt);
+        cardWhere.OR = [
+          { publishedAt: { lt: cursorDate } },
+          { publishedAt: cursorDate, planId: { lt: decoded.id } },
+        ];
+      }
+      const rows = await this.prisma.planCard.findMany({
         where: cardWhere,
         orderBy: [{ publishedAt: 'desc' }, { planId: 'desc' }],
-        skip,
-        take: limit,
+        take: limit + 1,
       });
+      const page = buildCursorPage(rows, limit, (last) => ({
+        k: 'plans',
+        dt: new Date(last.publishedAt).toISOString(),
+        id: last.planId,
+      }));
       const viewerStateMap = await this.planCards.getViewerStateMap(
         viewerId,
-        cards.map((c) => c.planId),
-      );
-      const data = cards.map((card) =>
-        this.planCards.mapCardToResponse(
-          card,
-          viewerId
-            ? (viewerStateMap.get(card.planId) ?? { isBoosted: false, isFavorited: false })
-            : undefined,
-        ),
+        page.items.map((c) => c.planId),
       );
       return {
-        data,
-        meta: {
-          total: data.length,
-          page,
-          lastPage: page,
-        },
+        items: page.items.map((card) =>
+          this.planCards.mapCardToResponse(
+            card,
+            viewerId
+              ? (viewerStateMap.get(card.planId) ?? { isBoosted: false, isFavorited: false })
+              : undefined,
+          ),
+        ),
+        nextCursor: page.nextCursor,
+        hasMore: page.hasMore,
       };
     }
 
@@ -207,53 +219,49 @@ export class PlansService {
         { titre: { contains: query.search, mode: 'insensitive' } },
         { description: { contains: query.search, mode: 'insensitive' } },
         { ville: { contains: query.search, mode: 'insensitive' } },
-        { categories: { some: { OR: [
-          { nomFr: { contains: query.search, mode: 'insensitive' } },
-          { nomEn: { contains: query.search, mode: 'insensitive' } },
-        ] } } },
+      ];
+    }
+    if (query.userId) where.userId = query.userId;
+    if (query.favoritedBy) where.favorites = { some: { userId: query.favoritedBy } };
+    if (query.boostedBy) where.boosts = { some: { userId: query.boostedBy } };
+
+    if (decoded) {
+      const cursorDate = new Date(decoded.dt);
+      where.AND = [
+        ...(Array.isArray(where.AND) ? where.AND : []),
+        {
+          OR: [
+            { createdAt: { lt: cursorDate } },
+            { createdAt: cursorDate, id: { lt: decoded.id } },
+          ],
+        },
       ];
     }
 
-    // Plans créés par un utilisateur spécifique (profil)
-    if (query.userId) {
-      where.userId = query.userId;
-    }
+    const rows = await this.prisma.plan.findMany({
+      relationLoadStrategy: 'join',
+      where,
+      include: {
+        media: { orderBy: { position: 'asc' } },
+        categories: true,
+        user: { select: { id: true, nom: true, avatarUrl: true } },
+        _count: { select: { favorites: true, comments: true, boosts: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+    });
 
-    // Plans mis en favoris par un utilisateur
-    if (query.favoritedBy) {
-      where.favorites = { some: { userId: query.favoritedBy } };
-    }
-
-    // Plans boostés par un utilisateur
-    if (query.boostedBy) {
-      where.boosts = { some: { userId: query.boostedBy } };
-    }
-
-    const [data, total] = await Promise.all([
-      this.prisma.plan.findMany({
-        where,
-        include: {
-          media: { orderBy: { position: 'asc' } },
-          categories: true,
-          user: { select: { id: true, nom: true, avatarUrl: true } },
-          _count: { select: { favorites: true, comments: true, boosts: true } },
-        },
-        orderBy: { createdAt: 'desc' },
-        skip,
-        take: limit,
-      }),
-      this.prisma.plan.count({ where }),
-    ]);
-
-    const enriched = await this.attachViewerState(data, query.viewerClerkId);
+    const page = buildCursorPage(rows, limit, (last) => ({
+      k: 'plans',
+      dt: new Date(last.createdAt).toISOString(),
+      id: last.id,
+    }));
+    const items = await this.attachViewerState(page.items, query.viewerClerkId, viewerId);
 
     return {
-      data: enriched,
-      meta: {
-        total,
-        page,
-        lastPage: Math.ceil(total / limit),
-      },
+      items,
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
     };
   }
 
@@ -462,17 +470,17 @@ export class PlansService {
   }
 
   async mapSearch(
-    query: { q?: string; ville?: string; categoryId?: string; page?: number; limit?: number },
+    query: { q?: string; ville?: string; categoryId?: string; cursor?: string; limit?: number },
     viewerClerkId?: string,
   ) {
     const result = await this.findAll({
-      page: query.page,
-      limit: query.limit ?? 100,
+      cursor: query.cursor,
+      limit: query.limit ?? 24,
       ville: query.ville,
       categoryId: query.categoryId,
       search: query.q,
       viewerClerkId,
     });
-    return { ...result, plans: result.data };
+    return { ...result, plans: result.items };
   }
 }

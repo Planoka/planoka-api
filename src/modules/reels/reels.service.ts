@@ -27,10 +27,23 @@ import {
   measureSync,
   recordRankingTiming,
 } from '../../common/timing/request-timing';
+import {
+  BaseCursorPayload,
+  decodeCursor,
+  encodeCursor,
+  parseBoundedLimit,
+} from '../../common/pagination/cursor';
 import { ReelEventDto } from './dto/reel-event.dto';
 
 const SESSION_TTL_SECONDS = 30 * 60;
 const MAX_LIMIT = 12;
+
+interface ReelsSessionCursor extends BaseCursorPayload {
+  k: 'reels';
+  sid: string;
+  v: number;
+  off: number;
+}
 
 const reelPlanInclude = {
   media: { orderBy: { position: 'asc' as const } },
@@ -90,20 +103,15 @@ export class ReelsService {
 
   async getFeed(
     clerkId: string,
-    options: { limit?: number; sessionId?: string; page?: number },
+    options: { limit?: number; sessionId?: string; cursor?: string },
   ) {
-    const limit = options.limit ?? 8;
-    const page = options.page ?? 1;
-    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-      throw new BadRequestException(
-        `limit doit être compris entre 1 et ${MAX_LIMIT}.`,
-      );
-    }
-    if (!Number.isInteger(page) || page < 1) {
-      throw new BadRequestException('page doit être un entier positif.');
-    }
+    const decoded = options.cursor
+      ? decodeCursor<ReelsSessionCursor>(options.cursor, 'reels')
+      : null;
+    const limit = parseBoundedLimit(options.limit, 5, MAX_LIMIT);
+    const offset = decoded ? Math.max(0, decoded.off) : 0;
 
-    const sessionId = options.sessionId ?? randomUUID();
+    const sessionId = decoded?.sid ?? options.sessionId ?? randomUUID();
     if (!/^[\w-]{1,80}$/.test(sessionId)) {
       throw new BadRequestException('sessionId invalide.');
     }
@@ -115,10 +123,10 @@ export class ReelsService {
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
     if (!settings.reelsEnabled) {
-      return { sessionId, page, items: [] };
+      return { sessionId, items: [], nextCursor: null, hasMore: false };
     }
 
-    const sessionKey = `reels:session:v2:${user.id}:${sessionId}:limit:${limit}:config:${version}`;
+    const sessionKey = `reels:session:v2:${user.id}:${sessionId}:config:${version}`;
     const cachedEntries = (await this.redis.get(sessionKey)) as
       | SessionEntry[]
       | null;
@@ -311,7 +319,7 @@ export class ReelsService {
       await this.redis.set(sessionKey, sessionEntries, SESSION_TTL_SECONDS);
     }
 
-    const entries = sessionEntries.slice((page - 1) * limit, page * limit);
+    const entries = sessionEntries.slice(offset, offset + limit);
     const entryIds = entries.map((entry) => entry.id);
     const [cards, viewerStateMap] = await Promise.all([
       entryIds.length
@@ -326,9 +334,22 @@ export class ReelsService {
     ]);
     const cardById = new Map(cards.map((card) => [card.planId, card]));
 
+    const nextOffset = offset + entries.length;
+    const hasMore = nextOffset < sessionEntries.length;
+    const nextCursor = hasMore
+      ? encodeCursor<ReelsSessionCursor>({
+          k: 'reels',
+          sid: sessionId,
+          v: version,
+          off: nextOffset,
+          exp: Date.now() + SESSION_TTL_SECONDS * 1000,
+        })
+      : null;
+
     return {
-      page,
       sessionId,
+      nextCursor,
+      hasMore,
       items: entries.flatMap((entry) => {
         const card = cardById.get(entry.id);
         if (!card) return [];

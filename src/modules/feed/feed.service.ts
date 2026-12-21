@@ -18,10 +18,32 @@ import {
   measureSync,
   recordRankingTiming,
 } from '../../common/timing/request-timing';
+import {
+  BaseCursorPayload,
+  buildCursorPage,
+  decodeCursor,
+  encodeCursor,
+  PaginatedResult,
+  parseBoundedLimit,
+} from '../../common/pagination/cursor';
 
 const SESSION_TTL_SECONDS = 30 * 60;
-const MAX_LIMIT = 50;
+const MAX_LIMIT = 30;
 const CANDIDATE_LIMIT = 600;
+
+interface FeedSessionCursor extends BaseCursorPayload {
+  k: 'feed';
+  sid: string;
+  v: number;
+  off: number;
+}
+
+interface TopPlansCursor extends BaseCursorPayload {
+  k: 'feed_top';
+  pop: number;
+  dt: string;
+  id: string;
+}
 
 type FeedCandidate = {
   id: string;
@@ -50,28 +72,24 @@ export class FeedService {
   async getRecommended(
     clerkId: string,
     options: {
-      page?: number;
+      cursor?: string;
       limit?: number;
       sessionId?: string;
       refresh?: boolean;
     } = {},
-  ): Promise<{
-    plans: Array<Record<string, unknown>>;
-    sessionId: string;
-  }> {
-    const page = options.page ?? 1;
-    const limit = options.limit ?? 20;
-    if (!Number.isInteger(page) || page < 1) {
-      throw new BadRequestException('page doit être un entier positif.');
-    }
-    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-      throw new BadRequestException(
-        `limit doit être compris entre 1 et ${MAX_LIMIT}.`,
-      );
-    }
+  ): Promise<PaginatedResult<Record<string, unknown>> & { sessionId: string }> {
+    const decoded =
+      options.cursor && !options.refresh
+        ? decodeCursor<FeedSessionCursor>(options.cursor, 'feed')
+        : null;
+    const defaultLimit = decoded ? 10 : 6;
+    const limit = parseBoundedLimit(options.limit, defaultLimit, MAX_LIMIT);
+    const offset = decoded ? Math.max(0, decoded.off) : 0;
 
     const sessionId =
-      options.refresh || !options.sessionId ? randomUUID() : options.sessionId;
+      options.refresh
+        ? randomUUID()
+        : decoded?.sid ?? options.sessionId ?? randomUUID();
     if (!/^[\w-]{1,80}$/.test(sessionId)) {
       throw new BadRequestException('sessionId invalide.');
     }
@@ -99,17 +117,19 @@ export class FeedService {
       );
       return {
         sessionId,
-        plans: legacyPlans.map((p) => ({
+        items: legacyPlans.map((p) => ({
           ...p,
           ...(viewerStateMap.get(p.id) ?? {
             isBoosted: false,
             isFavorited: false,
           }),
         })),
+        nextCursor: null,
+        hasMore: false,
       };
     }
 
-    const sessionKey = `feed:session:v2:${user.id}:${sessionId}:limit:${limit}:revision:${revision}:config:${version}`;
+    const sessionKey = `feed:session:v2:${user.id}:${sessionId}:revision:${revision}:config:${version}`;
     const cachedSession = (await this.redis.get(sessionKey)) as
       | PageEntry[]
       | null;
@@ -213,7 +233,7 @@ export class FeedService {
       }));
       await this.redis.set(sessionKey, sessionEntries, SESSION_TTL_SECONDS);
     }
-    const entries = sessionEntries.slice((page - 1) * limit, page * limit);
+    const entries = sessionEntries.slice(offset, offset + limit);
     const entryIds = entries.map((entry) => entry.id);
 
     const [cards, viewerStateMap] = await Promise.all([
@@ -225,7 +245,7 @@ export class FeedService {
       this.planCards.getViewerStateMap(user.id, entryIds),
     ]);
     const byId = new Map(cards.map((card) => [card.planId, card]));
-    const ordered = entries.flatMap((entry) => {
+    const items = entries.flatMap((entry) => {
       const card = byId.get(entry.id);
       if (!card) return [];
       const state = viewerStateMap.get(card.planId) ?? {
@@ -239,9 +259,23 @@ export class FeedService {
         },
       ];
     });
+    const nextOffset = offset + entries.length;
+    const hasMore = nextOffset < sessionEntries.length;
+    const nextCursor = hasMore
+      ? encodeCursor<FeedSessionCursor>({
+          k: 'feed',
+          sid: sessionId,
+          v: revision,
+          off: nextOffset,
+          exp: Date.now() + SESSION_TTL_SECONDS * 1000,
+        })
+      : null;
+
     return {
       sessionId,
-      plans: ordered,
+      items,
+      nextCursor,
+      hasMore,
     };
   }
 
@@ -586,49 +620,73 @@ export class FeedService {
 
   async getTopWeekly(
     viewerClerkId?: string,
-    options: { page?: number; limit?: number } = {},
-  ) {
-    const page = options.page ?? 1;
-    const limit = options.limit ?? 20;
-    if (!Number.isInteger(page) || page < 1) {
-      throw new BadRequestException('page doit être un entier positif.');
-    }
-    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-      throw new BadRequestException(
-        `limit doit être compris entre 1 et ${MAX_LIMIT}.`,
-      );
-    }
+    options: { cursor?: string; limit?: number } = {},
+  ): Promise<PaginatedResult<Record<string, unknown>>> {
+    const limit = parseBoundedLimit(options.limit, 10, MAX_LIMIT);
+    const decoded = options.cursor
+      ? decodeCursor<TopPlansCursor>(options.cursor, 'feed_top')
+      : null;
 
-    const cacheKey = `feed:top_weekly:v2:p${page}:l${limit}`;
-    const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    const [cards, viewer] = await Promise.all([
-      this.redis.getOrSet(cacheKey, 60, () =>
-        this.prisma.planCard.findMany({
-          where: { publishedAt: { gte: since7d } },
-          skip: (page - 1) * limit,
-          take: limit,
-          orderBy: [{ boostsCount: 'desc' }, { publishedAt: 'desc' }, { planId: 'desc' }],
-        }),
-      ),
+    const cacheKey = decoded ? null : `feed:top_weekly:v3:first:l${limit}`;
+    const loadRows = async () => {
+      if (decoded) {
+        const cursorDate = new Date(decoded.dt);
+        return this.prisma.$queryRaw<PlanCard[]>`
+          SELECT
+            plan_id AS "planId", author_id AS "authorId", author_name AS "authorName",
+            author_username AS "authorUsername", author_avatar AS "authorAvatar",
+            title, excerpt, city, category_ids AS "categoryIds",
+            media_kind AS "mediaKind", cover_url AS "coverUrl", photo_urls AS "photoUrls",
+            poster_url AS "posterUrl", video_url AS "videoUrl", media_count AS "mediaCount",
+            reel_format AS "reelFormat", reel_ready_at AS "reelReadyAt",
+            is_featured AS "isFeatured", show_in_reels AS "showInReels",
+            boosts_count AS "boostsCount", favorites_count AS "favoritesCount",
+            comments_count AS "commentsCount", shares_count AS "sharesCount",
+            popularity, published_at AS "publishedAt", updated_at AS "updatedAt"
+          FROM plan_cards
+          WHERE (popularity, published_at, plan_id) < (${decoded.pop}::double precision, ${cursorDate}::timestamptz, ${decoded.id}::text)
+          ORDER BY popularity DESC, published_at DESC, plan_id DESC
+          LIMIT ${limit + 1}
+        `;
+      }
+      return this.prisma.planCard.findMany({
+        take: limit + 1,
+        orderBy: [{ popularity: 'desc' }, { publishedAt: 'desc' }, { planId: 'desc' }],
+      });
+    };
+
+    const [rows, viewer] = await Promise.all([
+      cacheKey ? this.redis.getOrSet(cacheKey, 60, loadRows) : loadRows(),
       viewerClerkId
         ? this.prisma.findUserByIdOrClerkId(viewerClerkId)
         : Promise.resolve(null),
     ]);
 
+    const page = buildCursorPage(rows, limit, (last) => ({
+      k: 'feed_top',
+      pop: last.popularity,
+      dt: new Date(last.publishedAt).toISOString(),
+      id: last.planId,
+    }));
+
     const viewerStateMap = await this.planCards.getViewerStateMap(
       viewer?.id,
-      cards.map((c) => c.planId),
+      page.items.map((c) => c.planId),
     );
-    return cards.map((card) =>
-      this.planCards.mapCardToResponse(
-        card,
-        viewer
-          ? (viewerStateMap.get(card.planId) ?? {
-              isBoosted: false,
-              isFavorited: false,
-            })
-          : undefined,
+    return {
+      items: page.items.map((card) =>
+        this.planCards.mapCardToResponse(
+          card,
+          viewer
+            ? (viewerStateMap.get(card.planId) ?? {
+                isBoosted: false,
+                isFavorited: false,
+              })
+            : undefined,
+        ),
       ),
-    );
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
+    };
   }
 }

@@ -4,6 +4,18 @@ import { waitUntil } from '@vercel/functions';
 import { Prisma } from '@prisma/client';
 import { Resend } from 'resend';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  BaseCursorPayload,
+  buildCursorPage,
+  decodeCursor,
+  parseBoundedLimit,
+} from '../../common/pagination/cursor';
+
+interface NotificationsCursor extends BaseCursorPayload {
+  k: 'notifications';
+  dt: string;
+  id: string;
+}
 import { RedisService } from '../../redis/redis.service';
 import { sendWebPushMessage, type VapidConfig, type WebPushPayload } from './web-push.util';
 import type { WebPushSubscriptionDto } from './dto/web-push-subscription.dto';
@@ -752,31 +764,44 @@ export class NotificationsService {
 
   async getUserNotifications(
     clerkId: string,
-    opts: { cursor?: string; page?: number; limit?: number },
+    opts: { cursor?: string; limit?: number },
   ) {
     const user = await this.prisma.findUserByIdOrClerkId(clerkId);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
-    const safeLimit = Math.min(Math.max(1, opts.limit ?? 20), 50);
+    const safeLimit = parseBoundedLimit(opts.limit, 20, 50);
+    const decoded = opts.cursor
+      ? decodeCursor<NotificationsCursor>(opts.cursor, 'notifications')
+      : null;
+    const cursorDate = decoded ? new Date(decoded.dt) : null;
 
-    const [rows, unreadCount, total] = await Promise.all([
+    const [rows, unreadCount] = await Promise.all([
       this.prisma.notification.findMany({
-        where: { userId: user.id },
+        where: {
+          userId: user.id,
+          ...(cursorDate && decoded
+            ? {
+                OR: [
+                  { createdAt: { lt: cursorDate } },
+                  { createdAt: cursorDate, id: { lt: decoded.id } },
+                ],
+              }
+            : {}),
+        },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: safeLimit + 1,
-        ...(opts.cursor
-          ? { cursor: { id: opts.cursor }, skip: 1 }
-          : opts.page && opts.page > 1
-            ? { skip: (opts.page - 1) * safeLimit }
-            : {}),
       }),
       this.countUnread(user.id),
-      this.prisma.notification.count({ where: { userId: user.id } }),
     ]);
 
-    const hasMore = rows.length > safeLimit;
-    const sliced = hasMore ? rows.slice(0, safeLimit) : rows;
-    const nextCursor = hasMore ? sliced[sliced.length - 1]?.id ?? null : null;
+    const page = buildCursorPage(rows, safeLimit, (last) => ({
+      k: 'notifications',
+      dt: new Date(last.createdAt).toISOString(),
+      id: last.id,
+    }));
+    const sliced = page.items;
+    const nextCursor = page.nextCursor;
+    const hasMore = page.hasMore;
 
     const items: NotificationItemView[] = sliced.map((row) => {
       const data = (row.data ?? {}) as Record<string, unknown>;
@@ -802,8 +827,8 @@ export class NotificationsService {
     return {
       items,
       nextCursor,
+      hasMore,
       unreadCount,
-      total,
     };
   }
 

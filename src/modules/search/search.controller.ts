@@ -8,7 +8,14 @@ export class SearchController {
 
   @Public()
   @Get()
-  search(@Query('q') query?: string) {
-    return this.searchService.search(query?.trim() || '');
+  search(
+    @Query('q') query?: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.searchService.search(query?.trim() || '', {
+      cursor,
+      limit: limit === undefined || limit === '' ? undefined : Number(limit),
+    });
   }
 }

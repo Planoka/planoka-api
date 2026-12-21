@@ -47,19 +47,19 @@ describe('PlansService', () => {
   });
 
   it('only lists active plans and applies bounded pagination', async () => {
-    await service.findAll({ page: 2, limit: 25 });
+    const res = await service.findAll({ limit: 25 });
 
     expect(prisma.planCard.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {},
-        skip: 25,
-        take: 25,
+        take: 26,
       }),
     );
+    expect(res).toEqual({ items: [], nextCursor: null, hasMore: false });
   });
 
   it('rejects invalid pagination instead of passing it to Prisma', async () => {
-    await expect(service.findAll({ page: -1 })).rejects.toThrow(
+    await expect(service.findAll({ cursor: 'invalid-cursor' })).rejects.toThrow(
       BadRequestException,
     );
     await expect(service.findAll({ limit: 101 })).rejects.toThrow(

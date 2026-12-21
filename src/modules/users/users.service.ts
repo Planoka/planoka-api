@@ -4,6 +4,18 @@ import { UpdateUserDto } from './dto/update-user.dto';
 import { RedisService } from '../../redis/redis.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PlanCardService } from '../plans/plan-card.service';
+import {
+  BaseCursorPayload,
+  buildCursorPage,
+  decodeCursor,
+  parseBoundedLimit,
+} from '../../common/pagination/cursor';
+
+interface UserListCursor extends BaseCursorPayload {
+  k: 'favorites' | 'followers' | 'following';
+  dt: string;
+  id: string;
+}
 
 const userProfileFields = {
   id: true,
@@ -197,12 +209,32 @@ export class UsersService {
     };
   }
 
-  async getMyFavorites(clerkId: string) {
+  async getMyFavorites(
+    clerkId: string,
+    options: { cursor?: string; limit?: number } = {},
+  ) {
     const user = await this.prisma.findUserByIdOrClerkId(clerkId);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
-    return this.prisma.favorite.findMany({
-      where: { userId: user.id, plan: { status: 'ACTIVE' } },
+    const limit = parseBoundedLimit(options.limit, 20, 50);
+    const decoded = options.cursor
+      ? decodeCursor<UserListCursor>(options.cursor, 'favorites')
+      : null;
+    const cursorDate = decoded ? new Date(decoded.dt) : null;
+
+    const rows = await this.prisma.favorite.findMany({
+      where: {
+        userId: user.id,
+        plan: { status: 'ACTIVE' },
+        ...(cursorDate && decoded
+          ? {
+              OR: [
+                { createdAt: { lt: cursorDate } },
+                { createdAt: cursorDate, id: { lt: decoded.id } },
+              ],
+            }
+          : {}),
+      },
       include: {
         plan: {
           include: {
@@ -212,8 +244,101 @@ export class UsersService {
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
     });
+
+    return buildCursorPage(rows, limit, (last) => ({
+      k: 'favorites',
+      dt: new Date(last.createdAt).toISOString(),
+      id: last.id,
+    }));
+  }
+
+  async getFollowers(
+    userId: string,
+    options: { cursor?: string; limit?: number } = {},
+  ) {
+    const limit = parseBoundedLimit(options.limit, 20, 50);
+    const decoded = options.cursor
+      ? decodeCursor<UserListCursor>(options.cursor, 'followers')
+      : null;
+    const cursorDate = decoded ? new Date(decoded.dt) : null;
+
+    const rows = await this.prisma.follow.findMany({
+      where: {
+        followingId: userId,
+        ...(cursorDate && decoded
+          ? {
+              OR: [
+                { createdAt: { lt: cursorDate } },
+                { createdAt: cursorDate, id: { lt: decoded.id } },
+              ],
+            }
+          : {}),
+      },
+      select: {
+        id: true,
+        createdAt: true,
+        follower: { select: { id: true, nom: true, avatarUrl: true, ville: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+    });
+
+    const page = buildCursorPage(rows, limit, (last) => ({
+      k: 'followers',
+      dt: new Date(last.createdAt).toISOString(),
+      id: last.id,
+    }));
+    return {
+      items: page.items.map((r) => r.follower),
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
+    };
+  }
+
+  async getFollowing(
+    userId: string,
+    options: { cursor?: string; limit?: number } = {},
+  ) {
+    const limit = parseBoundedLimit(options.limit, 20, 50);
+    const decoded = options.cursor
+      ? decodeCursor<UserListCursor>(options.cursor, 'following')
+      : null;
+    const cursorDate = decoded ? new Date(decoded.dt) : null;
+
+    const rows = await this.prisma.follow.findMany({
+      where: {
+        followerId: userId,
+        ...(cursorDate && decoded
+          ? {
+              OR: [
+                { createdAt: { lt: cursorDate } },
+                { createdAt: cursorDate, id: { lt: decoded.id } },
+              ],
+            }
+          : {}),
+      },
+      select: {
+        id: true,
+        createdAt: true,
+        following: { select: { id: true, nom: true, avatarUrl: true, ville: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+    });
+
+    const page = buildCursorPage(rows, limit, (last) => ({
+      k: 'following',
+      dt: new Date(last.createdAt).toISOString(),
+      id: last.id,
+    }));
+    return {
+      items: page.items.map((r) => r.following),
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
+    };
   }
 
   async setMyInterests(clerkId: string, categoryIds: string[]) {

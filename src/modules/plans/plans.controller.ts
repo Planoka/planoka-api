@@ -16,7 +16,7 @@ export class PlansController {
   @Public()
   @PublicCache(60, 300)
   @Get()
-  @ApiQuery({ name: 'page', required: false })
+  @ApiQuery({ name: 'cursor', required: false })
   @ApiQuery({ name: 'limit', required: false })
   @ApiQuery({ name: 'categoryId', required: false })
   @ApiQuery({ name: 'ville', required: false })
@@ -25,7 +25,7 @@ export class PlansController {
   @ApiQuery({ name: 'boostedBy', required: false, description: 'Filter plans boosted by this user id' })
   @ApiQuery({ name: 'search', required: false })
   findAll(
-    @Query('page') page?: string,
+    @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
     @Query('categoryId') categoryId?: string,
     @Query('ville') ville?: string,
@@ -36,7 +36,7 @@ export class PlansController {
     @CurrentUser() user?: { clerkId?: string },
   ) {
     return this.plansService.findAll({
-      page: page === undefined || page === '' ? undefined : Number(page),
+      cursor,
       limit: limit === undefined || limit === '' ? undefined : Number(limit),
       categoryId,
       ville,
@@ -52,7 +52,7 @@ export class PlansController {
   @PublicCache(60, 300)
   @Get('map-search')
   mapSearch(
-    @Query() query: { q?: string; ville?: string; categoryId?: string; page?: number; limit?: number },
+    @Query() query: { q?: string; ville?: string; categoryId?: string; cursor?: string; limit?: number },
     @CurrentUser() user?: { clerkId?: string },
   ) {
     return this.plansService.mapSearch(query, user?.clerkId);

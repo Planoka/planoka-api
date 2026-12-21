@@ -14,13 +14,13 @@ export class FeedController {
 
   // Feed personnalisé — utilisateurs connectés
   @Get('recommended')
-  @ApiQuery({ name: 'page', required: false, example: 1 })
-  @ApiQuery({ name: 'limit', required: false, example: 20 })
+  @ApiQuery({ name: 'cursor', required: false })
+  @ApiQuery({ name: 'limit', required: false, example: 6 })
   @ApiQuery({ name: 'sessionId', required: false })
   @ApiQuery({ name: 'refresh', required: false, example: false })
   async getRecommended(
     @CurrentUser() user: { clerkId: string },
-    @Query('page') page: string | undefined,
+    @Query('cursor') cursor: string | undefined,
     @Query('limit') limit: string | undefined,
     @Query('sessionId') sessionId: string | undefined,
     @Query('refresh') refresh: string | undefined,
@@ -30,29 +30,33 @@ export class FeedController {
       throw new BadRequestException('refresh doit valoir true ou false.');
     }
     const result = await this.feedService.getRecommended(user.clerkId, {
-      page: page === undefined ? undefined : Number(page),
-      limit: limit === undefined ? undefined : Number(limit),
+      cursor,
+      limit: limit === undefined || limit === '' ? undefined : Number(limit),
       sessionId,
       refresh: refresh === 'true',
     });
     response.setHeader('X-Feed-Session-Id', result.sessionId);
-    return result.plans;
+    return {
+      items: result.items,
+      nextCursor: result.nextCursor,
+      hasMore: result.hasMore,
+    };
   }
 
   // Top boosts de la semaine — public (visiteurs non connectés)
   @Public()
   @PublicCache(60, 300)
   @Get('top')
-  @ApiQuery({ name: 'page', required: false, example: 1 })
-  @ApiQuery({ name: 'limit', required: false, example: 20 })
+  @ApiQuery({ name: 'cursor', required: false })
+  @ApiQuery({ name: 'limit', required: false, example: 10 })
   getTopWeekly(
-    @Query('page') page: string | undefined,
+    @Query('cursor') cursor: string | undefined,
     @Query('limit') limit: string | undefined,
     @CurrentUser() user?: { clerkId?: string },
   ) {
     return this.feedService.getTopWeekly(user?.clerkId, {
-      page: page === undefined ? undefined : Number(page),
-      limit: limit === undefined ? undefined : Number(limit),
+      cursor,
+      limit: limit === undefined || limit === '' ? undefined : Number(limit),
     });
   }
 }

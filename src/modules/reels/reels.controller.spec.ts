@@ -245,8 +245,9 @@ describe('GET /api/reels/feed', () => {
       const body = response.body as {
         success: boolean;
         data: {
-          page: number;
           sessionId: string;
+          nextCursor: string | null;
+          hasMore: boolean;
           items: Array<{
             planId: string;
             reelFormat: ReelFormat;
@@ -260,7 +261,8 @@ describe('GET /api/reels/feed', () => {
       };
 
       expect(body.success).toBe(true);
-      expect(body.data.page).toBe(1);
+      expect(body.data.hasMore).toBe(false);
+      expect(body.data.nextCursor).toBeNull();
       expect(body.data.sessionId).toBe('test-reels-session');
       expect(response.headers['x-feed-session-id']).toBe('test-reels-session');
       expect(body.data.items.map((item) => item.planId).sort()).toEqual([

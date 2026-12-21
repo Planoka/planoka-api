@@ -3,6 +3,18 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PlanCardService } from '../plans/plan-card.service';
+import {
+  BaseCursorPayload,
+  buildCursorPage,
+  decodeCursor,
+  parseBoundedLimit,
+} from '../../common/pagination/cursor';
+
+interface CommentsCursor extends BaseCursorPayload {
+  k: 'comments';
+  dt: string;
+  id: string;
+}
 
 function escapeHtml(value: string): string {
   return value
@@ -92,7 +104,15 @@ export class CommentsService {
     return comment;
   }
 
-  async findByPlan(planId: string) {
+  async findByPlan(
+    planId: string,
+    options: { cursor?: string; limit?: number } = {},
+  ) {
+    const limit = parseBoundedLimit(options.limit, 20, 50);
+    const decoded = options.cursor
+      ? decodeCursor<CommentsCursor>(options.cursor, 'comments')
+      : null;
+
     const plan = await this.prisma.plan.findUnique({
       where: { id: planId },
       select: { status: true },
@@ -101,11 +121,29 @@ export class CommentsService {
       throw new NotFoundException('Plan introuvable');
     }
 
-    return this.prisma.comment.findMany({
-      where: { planId },
+    const cursorDate = decoded ? new Date(decoded.dt) : null;
+    const rows = await this.prisma.comment.findMany({
+      where: {
+        planId,
+        ...(cursorDate && decoded
+          ? {
+              OR: [
+                { createdAt: { lt: cursorDate } },
+                { createdAt: cursorDate, id: { lt: decoded.id } },
+              ],
+            }
+          : {}),
+      },
       include: { user: { select: { nom: true, avatarUrl: true } } },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
     });
+
+    return buildCursorPage(rows, limit, (last) => ({
+      k: 'comments',
+      dt: new Date(last.createdAt).toISOString(),
+      id: last.id,
+    }));
   }
 
   async remove(commentId: string, clerkId: string, planId?: string) {
