@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PlanCardService } from '../plans/plan-card.service';
+import { runInBackground } from '../../common/serverless/background';
 import {
   BaseCursorPayload,
   buildCursorPage,
@@ -67,47 +68,50 @@ export class CommentsService {
       return created;
     });
 
-    // Envoyer une notification à l'auteur du plan s'il est différent de l'auteur du commentaire
+    // Envoyer une notification à l'auteur du plan en arrière-plan (ne jamais bloquer/casser la création du commentaire)
     if (plan.userId !== user.id) {
       const planOwner = plan.user;
       const notificationTitle = 'Nouveau commentaire';
       const notificationBody = `${user.nom} a commenté votre plan « ${plan.titre} »`;
 
-      await this.notifications.createInAppNotification({
-        userId: plan.userId,
-        type: 'comment',
-        title: notificationTitle,
-        message: notificationBody,
-        planId: plan.id,
-        actorId: user.id,
-        actorName: user.nom,
-        actorAvatarUrl: user.avatarUrl,
-      });
+      runInBackground(
+        (async () => {
+          await this.notifications.createInAppNotification({
+            userId: plan.userId,
+            type: 'comment',
+            title: notificationTitle,
+            message: notificationBody,
+            planId: plan.id,
+            actorId: user.id,
+            actorName: user.nom,
+            actorAvatarUrl: user.avatarUrl,
+          });
 
-      // Envoi Email
-      if (planOwner.email) {
-        const safeOwnerName = escapeHtml(planOwner.nom);
-        const safeAuthorName = escapeHtml(user.nom);
-        const safePlanTitle = escapeHtml(plan.titre);
-        const safeContent = escapeHtml(dto.contenu);
-        const emailHtml = `
-          <div style="font-family: sans-serif; padding: 20px; color: #333;">
-            <h2>Bonjour ${safeOwnerName},</h2>
-            <p><strong>${safeAuthorName}</strong> a laissé un commentaire sur votre plan <strong>${safePlanTitle}</strong> :</p>
-            <blockquote style="background: #f5f5f5; padding: 15px; border-left: 4px solid #FF6B35; margin: 15px 0;">
-              "${safeContent}"
-            </blockquote>
-            <p>Pour y répondre, ouvrez l'application Planoka.</p>
-            <br />
-            <p>L'équipe Planoka</p>
-          </div>
-        `;
-        await this.notifications.sendEmail(
-          planOwner.email,
-          `Nouveau commentaire sur votre plan "${plan.titre}"`,
-          emailHtml,
-        );
-      }
+          if (planOwner.email) {
+            const safeOwnerName = escapeHtml(planOwner.nom);
+            const safeAuthorName = escapeHtml(user.nom);
+            const safePlanTitle = escapeHtml(plan.titre);
+            const safeContent = escapeHtml(dto.contenu);
+            const emailHtml = `
+              <div style="font-family: sans-serif; padding: 20px; color: #333;">
+                <h2>Bonjour ${safeOwnerName},</h2>
+                <p><strong>${safeAuthorName}</strong> a laissé un commentaire sur votre plan <strong>${safePlanTitle}</strong> :</p>
+                <blockquote style="background: #f5f5f5; padding: 15px; border-left: 4px solid #FF6B35; margin: 15px 0;">
+                  "${safeContent}"
+                </blockquote>
+                <p>Pour y répondre, ouvrez l'application Planoka.</p>
+                <br />
+                <p>L'équipe Planoka</p>
+              </div>
+            `;
+            await this.notifications.sendEmail(
+              planOwner.email,
+              `Nouveau commentaire sur votre plan "${plan.titre}"`,
+              emailHtml,
+            );
+          }
+        })(),
+      );
     }
 
     return comment;
