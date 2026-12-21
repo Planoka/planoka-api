@@ -347,15 +347,48 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     const now = Date.now();
     const dayKey = `admin:daily_active:${new Date(now).toISOString().slice(0, 10)}`;
     const cutoff = now - 10 * 60 * 1000;
+    const cutoff24h = now - 24 * 60 * 60 * 1000;
     try {
       await Promise.all([
         this.client.zadd('admin:active_users', now, userId),
         this.client.zremrangebyscore('admin:active_users', '-inf', cutoff),
+        this.client.zadd('feed:active_24h', now, userId),
+        this.client.zremrangebyscore('feed:active_24h', '-inf', cutoff24h),
         this.client.sadd(dayKey, userId),
         this.client.expire(dayKey, 10 * 86400),
       ]);
     } catch (error) {
       this.logOperationFailure('enregistrement activité utilisateur', error);
+    }
+  }
+
+  async getActiveUsers24h(limit = 200): Promise<string[]> {
+    if (!this.client) return [];
+    const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+    try {
+      return await this.client.zrevrangebyscore(
+        'feed:active_24h',
+        '+inf',
+        cutoff24h,
+        'LIMIT',
+        0,
+        limit,
+      );
+    } catch (error) {
+      this.logOperationFailure('lecture utilisateurs actifs 24h', error);
+      return [];
+    }
+  }
+
+  async invalidateUserFeedSnapshot(userId: string): Promise<void> {
+    if (!this.client || !userId) return;
+    try {
+      await Promise.all([
+        this.client.del(`feed:snapshot:v1:${userId}`),
+        this.client.del(`reels:snapshot:v1:${userId}`),
+      ]);
+    } catch (error) {
+      this.logOperationFailure('invalidation snapshot feed', error);
     }
   }
 

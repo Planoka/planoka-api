@@ -1,4 +1,13 @@
-import { BadRequestException, Controller, Get, Query, Res } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Headers,
+  Query,
+  Res,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { timingSafeEqual } from 'node:crypto';
 import type { Response } from 'express';
 import { FeedService } from './feed.service';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -58,5 +67,26 @@ export class FeedController {
       cursor,
       limit: limit === undefined || limit === '' ? undefined : Number(limit),
     });
+  }
+
+  @Public()
+  @Get('cron/prewarm')
+  async prewarmSnapshots(
+    @Headers('authorization') authHeader?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const secret = process.env.CRON_SECRET;
+    if (!secret) throw new UnauthorizedException('CRON_SECRET non configuré.');
+    const token = authHeader?.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
+    const a = Buffer.from(token);
+    const b = Buffer.from(secret);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      throw new UnauthorizedException('Secret cron invalide.');
+    }
+    return this.feedService.prewarmActiveUsers(
+      limit ? Math.min(Math.max(1, Number(limit)), 500) : 100,
+    );
   }
 }

@@ -26,10 +26,20 @@ import {
   PaginatedResult,
   parseBoundedLimit,
 } from '../../common/pagination/cursor';
+import { runInBackground } from '../../common/serverless/background';
 
 const SESSION_TTL_SECONDS = 30 * 60;
+const SNAPSHOT_STALE_MS = 5 * 60 * 1000;
 const MAX_LIMIT = 30;
 const CANDIDATE_LIMIT = 600;
+
+interface FeedSnapshotRecord {
+  entries: PageEntry[];
+  createdAt: number;
+  sessionId: string;
+  revision: number;
+  version: number;
+}
 
 interface FeedSessionCursor extends BaseCursorPayload {
   k: 'feed';
@@ -130,109 +140,45 @@ export class FeedService {
     }
 
     const sessionKey = `feed:session:v2:${user.id}:${sessionId}:revision:${revision}:config:${version}`;
-    const cachedSession = (await this.redis.get(sessionKey)) as
-      | PageEntry[]
-      | null;
+    const userSnapshotKey = `feed:snapshot:v1:${user.id}`;
+    const [cachedSession, cachedSnapshot] = await Promise.all([
+      this.redis.get(sessionKey) as Promise<PageEntry[] | null>,
+      !decoded && !options.refresh
+        ? (this.redis.get(userSnapshotKey) as Promise<FeedSnapshotRecord | null>)
+        : Promise.resolve(null),
+    ]);
     let sessionEntries: PageEntry[];
 
     if (cachedSession?.length) {
       sessionEntries = cachedSession;
-    } else {
-      const [
-        interests,
-        following,
-        preferences,
-        affinities,
-        redisSeen,
-        persistedSeen,
-      ] = await Promise.all([
-        this.prisma.userInterest.findMany({
-          where: { userId: user.id },
-          select: { categorieId: true },
-        }),
-        this.prisma.follow.findMany({
-          where: { followerId: user.id },
-          select: { followingId: true },
-        }),
-        this.prisma.userCategoryPreference.findMany({
-          where: { userId: user.id, hidden: true },
-          select: { categoryId: true },
-        }),
-        this.prisma.userCategoryAffinity.findMany({
-          where: { userId: user.id },
-          select: { categoryId: true, score: true },
-        }),
-        this.redis.getSetMembers(`feed:seen:${user.id}:${sessionId}`),
-        this.prisma.userEvent.findMany({
-          where: {
-            userId: user.id,
+    } else if (
+      cachedSnapshot?.entries?.length &&
+      cachedSnapshot.revision === revision &&
+      cachedSnapshot.version === version
+    ) {
+      sessionEntries = cachedSnapshot.entries;
+      await this.redis.set(sessionKey, sessionEntries, SESSION_TTL_SECONDS);
+      if (Date.now() - cachedSnapshot.createdAt > SNAPSHOT_STALE_MS) {
+        runInBackground(
+          this.buildAndStoreFeedSnapshot(
+            user,
             sessionId,
-            eventType: { in: [EventType.IMPRESSION, EventType.VIEW] },
-          },
-          select: { planId: true },
-        }),
-      ]);
-      const seen = new Set(redisSeen);
-      for (const event of persistedSeen) seen.add(event.planId);
-      const pools = await this.getCandidatePools(
-        {
-          id: user.id,
-          ville: user.ville,
-          interests,
-          following,
-          preferences,
-          affinities,
-        },
-        seen,
+            revision,
+            version,
+            settings,
+          ),
+        );
+      }
+    } else {
+      sessionEntries = await this.buildAndStoreFeedSnapshot(
+        user,
+        sessionId,
         revision,
         version,
         settings,
       );
-      const candidateCount = Object.values(pools).reduce(
-        (total, pool) => total + pool.length,
-        0,
-      );
-      const selected = measureSync(recordRankingTiming, () =>
-        composeFeedPage(
-          pools,
-          candidateCount,
-          settings.feed,
-          `${user.id}:${sessionId}`,
-        ),
-      );
-      // Intercaler périodiquement les plans boostés par l'admin (À la une), même hors intérêts de l'utilisateur
-      const featuredCandidates = [
-        ...pools[FeedSource.DISCOVERY],
-        ...pools[FeedSource.INTEREST],
-        ...pools[FeedSource.FOLLOWING],
-      ].filter((item) => item.isFeatured);
-      const uniqueFeatured = Array.from(
-        new Map(featuredCandidates.map((item) => [item.id, item])).values(),
-      );
-      const selectedWithFeatured = [...selected];
-      for (const [fIdx, featured] of uniqueFeatured.entries()) {
-        const alreadyInTop = selectedWithFeatured.some(
-          (entry, idx) => entry.id === featured.id && idx < (fIdx + 1) * 6,
-        );
-        if (!alreadyInTop) {
-          const existingIdx = selectedWithFeatured.findIndex(
-            (e) => e.id === featured.id,
-          );
-          if (existingIdx >= 0) selectedWithFeatured.splice(existingIdx, 1);
-          const targetSlot = Math.min(
-            2 + fIdx * 6,
-            selectedWithFeatured.length,
-          );
-          selectedWithFeatured.splice(targetSlot, 0, featured);
-        }
-      }
-      sessionEntries = selectedWithFeatured.map(({ id, source, score }) => ({
-        id,
-        source,
-        score,
-      }));
-      await this.redis.set(sessionKey, sessionEntries, SESSION_TTL_SECONDS);
     }
+    runInBackground(this.redis.recordUserActivity(user.id));
     const entries = sessionEntries.slice(offset, offset + limit);
     const entryIds = entries.map((entry) => entry.id);
 
@@ -277,6 +223,174 @@ export class FeedService {
       nextCursor,
       hasMore,
     };
+  }
+
+  private async buildAndStoreFeedSnapshot(
+    user: { id: string; ville: string | null },
+    sessionId: string,
+    revision: number,
+    version: number,
+    settings: Awaited<
+      ReturnType<FeedConfigurationService['getConfiguration']>
+    >['settings'],
+  ): Promise<PageEntry[]> {
+    const [
+      interests,
+      following,
+      preferences,
+      affinities,
+      redisSeen,
+      persistedSeen,
+    ] = await Promise.all([
+      this.prisma.userInterest.findMany({
+        where: { userId: user.id },
+        select: { categorieId: true },
+      }),
+      this.prisma.follow.findMany({
+        where: { followerId: user.id },
+        select: { followingId: true },
+      }),
+      this.prisma.userCategoryPreference.findMany({
+        where: { userId: user.id, hidden: true },
+        select: { categoryId: true },
+      }),
+      this.prisma.userCategoryAffinity.findMany({
+        where: { userId: user.id },
+        select: { categoryId: true, score: true },
+      }),
+      this.redis.getSetMembers(`feed:seen:${user.id}:${sessionId}`),
+      this.prisma.userEvent.findMany({
+        where: {
+          userId: user.id,
+          sessionId,
+          eventType: { in: [EventType.IMPRESSION, EventType.VIEW] },
+        },
+        select: { planId: true },
+      }),
+    ]);
+    const seen = new Set(redisSeen);
+    for (const event of persistedSeen) seen.add(event.planId);
+    const pools = await this.getCandidatePools(
+      {
+        id: user.id,
+        ville: user.ville,
+        interests,
+        following,
+        preferences,
+        affinities,
+      },
+      seen,
+      revision,
+      version,
+      settings,
+    );
+    const candidateCount = Object.values(pools).reduce(
+      (total, pool) => total + pool.length,
+      0,
+    );
+    const selected = measureSync(recordRankingTiming, () =>
+      composeFeedPage(
+        pools,
+        candidateCount,
+        settings.feed,
+        `${user.id}:${sessionId}`,
+      ),
+    );
+    const featuredCandidates = [
+      ...pools[FeedSource.DISCOVERY],
+      ...pools[FeedSource.INTEREST],
+      ...pools[FeedSource.FOLLOWING],
+    ].filter((item) => item.isFeatured);
+    const uniqueFeatured = Array.from(
+      new Map(featuredCandidates.map((item) => [item.id, item])).values(),
+    );
+    const selectedWithFeatured = [...selected];
+    for (const [fIdx, featured] of uniqueFeatured.entries()) {
+      const alreadyInTop = selectedWithFeatured.some(
+        (entry, idx) => entry.id === featured.id && idx < (fIdx + 1) * 6,
+      );
+      if (!alreadyInTop) {
+        const existingIdx = selectedWithFeatured.findIndex(
+          (e) => e.id === featured.id,
+        );
+        if (existingIdx >= 0) selectedWithFeatured.splice(existingIdx, 1);
+        const targetSlot = Math.min(2 + fIdx * 6, selectedWithFeatured.length);
+        selectedWithFeatured.splice(targetSlot, 0, featured);
+      }
+    }
+    const entries: PageEntry[] = selectedWithFeatured.map(
+      ({ id, source, score }) => ({ id, source, score }),
+    );
+
+    const sessionKey = `feed:session:v2:${user.id}:${sessionId}:revision:${revision}:config:${version}`;
+    const userSnapshotKey = `feed:snapshot:v1:${user.id}`;
+    const snapshot: FeedSnapshotRecord = {
+      entries,
+      createdAt: Date.now(),
+      sessionId,
+      revision,
+      version,
+    };
+    await Promise.all([
+      this.redis.set(sessionKey, entries, SESSION_TTL_SECONDS),
+      this.redis.set(userSnapshotKey, snapshot, SESSION_TTL_SECONDS),
+    ]);
+    return entries;
+  }
+
+  async prewarmActiveUsers(batchLimit = 100): Promise<{
+    activeUsers: number;
+    warmed: number;
+    skippedFresh: number;
+  }> {
+    const userIds = await this.redis.getActiveUsers24h(batchLimit);
+    if (userIds.length === 0) {
+      return { activeUsers: 0, warmed: 0, skippedFresh: 0 };
+    }
+    const [{ version, settings }, revision] = await Promise.all([
+      this.configuration.getConfiguration(),
+      this.redis.getFeedRevision(),
+    ]);
+    if (!settings.enabled) {
+      return { activeUsers: userIds.length, warmed: 0, skippedFresh: 0 };
+    }
+
+    let warmed = 0;
+    let skippedFresh = 0;
+    const concurrency = 10;
+    for (let i = 0; i < userIds.length; i += concurrency) {
+      const slice = userIds.slice(i, i + concurrency);
+      await Promise.all(
+        slice.map(async (userId) => {
+          const existing = (await this.redis.get(
+            `feed:snapshot:v1:${userId}`,
+          )) as FeedSnapshotRecord | null;
+          if (
+            existing &&
+            existing.revision === revision &&
+            existing.version === version &&
+            Date.now() - existing.createdAt < SNAPSHOT_STALE_MS
+          ) {
+            skippedFresh += 1;
+            return;
+          }
+          const user = await this.prisma.user.findUnique({
+            where: { id: userId },
+            select: { id: true, ville: true },
+          });
+          if (!user) return;
+          await this.buildAndStoreFeedSnapshot(
+            user,
+            existing?.sessionId ?? randomUUID(),
+            revision,
+            version,
+            settings,
+          );
+          warmed += 1;
+        }),
+      );
+    }
+    return { activeUsers: userIds.length, warmed, skippedFresh };
   }
 
   private async getLegacyRecommended(

@@ -33,9 +33,11 @@ import {
   encodeCursor,
   parseBoundedLimit,
 } from '../../common/pagination/cursor';
+import { runInBackground } from '../../common/serverless/background';
 import { ReelEventDto } from './dto/reel-event.dto';
 
 const SESSION_TTL_SECONDS = 30 * 60;
+const REELS_SNAPSHOT_STALE_MS = 5 * 60 * 1000;
 const MAX_LIMIT = 12;
 
 interface ReelsSessionCursor extends BaseCursorPayload {
@@ -43,6 +45,12 @@ interface ReelsSessionCursor extends BaseCursorPayload {
   sid: string;
   v: number;
   off: number;
+}
+
+interface ReelsSnapshotRecord {
+  entries: SessionEntry[];
+  createdAt: number;
+  version: number;
 }
 
 const reelPlanInclude = {
@@ -127,13 +135,20 @@ export class ReelsService {
     }
 
     const sessionKey = `reels:session:v2:${user.id}:${sessionId}:config:${version}`;
-    const cachedEntries = (await this.redis.get(sessionKey)) as
-      | SessionEntry[]
-      | null;
+    const snapshotKey = `reels:snapshot:v1:${user.id}`;
+    const [cachedEntries, cachedSnapshot] = await Promise.all([
+      this.redis.get(sessionKey) as Promise<SessionEntry[] | null>,
+      !decoded
+        ? (this.redis.get(snapshotKey) as Promise<ReelsSnapshotRecord | null>)
+        : Promise.resolve(null),
+    ]);
     let sessionEntries: SessionEntry[];
 
     if (cachedEntries?.length) {
       sessionEntries = cachedEntries;
+    } else if (cachedSnapshot?.entries?.length && cachedSnapshot.version === version) {
+      sessionEntries = cachedSnapshot.entries;
+      await this.redis.set(sessionKey, sessionEntries, SESSION_TTL_SECONDS);
     } else {
       const [
         interests,
@@ -316,7 +331,22 @@ export class ReelsService {
         id: candidate.id,
         source: candidate.source,
       }));
-      await this.redis.set(sessionKey, sessionEntries, SESSION_TTL_SECONDS);
+      const precomputedReels = sessionEntries.slice(0, 20);
+      await Promise.all([
+        this.redis.set(sessionKey, sessionEntries, SESSION_TTL_SECONDS),
+        this.redis.set(
+          snapshotKey,
+          {
+            entries: precomputedReels,
+            createdAt: Date.now(),
+            version,
+          } satisfies ReelsSnapshotRecord,
+          SESSION_TTL_SECONDS,
+        ),
+      ]);
+    }
+    if (this.redis.recordUserActivity) {
+      runInBackground(this.redis.recordUserActivity(user.id));
     }
 
     const entries = sessionEntries.slice(offset, offset + limit);

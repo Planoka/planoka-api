@@ -81,7 +81,12 @@ export class UsersService {
       data,
       select: userProfileFields,
     });
-    if (dto.ville !== undefined) await this.redis.bumpFeedRevision();
+    if (dto.ville !== undefined) {
+      await Promise.all([
+        this.redis.bumpFeedRevision(),
+        this.redis.invalidateUserFeedSnapshot(user.id),
+      ]);
+    }
     if (dto.nom !== undefined || dto.avatarUrl !== undefined) {
       void this.planCards
         .syncAuthorChange(user.id, updated.nom, updated.avatarUrl)
@@ -362,7 +367,10 @@ export class UsersService {
         data: uniqueIds.map((categoryId) => ({ userId: user.id, categorieId: categoryId })),
       });
     }
-    await this.redis.bumpFeedRevision();
+    await Promise.all([
+      this.redis.bumpFeedRevision(),
+      this.redis.invalidateUserFeedSnapshot(user.id),
+    ]);
 
     return { success: true, message: 'Intérêts mis à jour avec succès' };
   }
@@ -375,7 +383,10 @@ export class UsersService {
       create: { userId: user.id, categoryId, hidden },
       update: { hidden },
     });
-    await this.redis.bumpFeedRevision();
+    await Promise.all([
+      this.redis.bumpFeedRevision(),
+      this.redis.invalidateUserFeedSnapshot(user.id),
+    ]);
     return { categoryId, hidden };
   }
 
@@ -397,7 +408,10 @@ export class UsersService {
 
     if (existing) {
       await this.prisma.follow.delete({ where: { id: existing.id } });
-      await this.redis.bumpFeedRevision();
+      await Promise.all([
+        this.redis.bumpFeedRevision(),
+        this.redis.invalidateUserFeedSnapshot(viewer.id),
+      ]);
       return { following: false, message: 'Abonnement retiré' };
     } else {
       await this.prisma.follow.create({
@@ -412,7 +426,10 @@ export class UsersService {
         actorName: viewer.nom,
         actorAvatarUrl: viewer.avatarUrl,
       });
-      await this.redis.bumpFeedRevision();
+      await Promise.all([
+        this.redis.bumpFeedRevision(),
+        this.redis.invalidateUserFeedSnapshot(viewer.id),
+      ]);
       return { following: true, message: 'Abonné avec succès' };
     }
   }
