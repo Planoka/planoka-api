@@ -2,6 +2,8 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { FeedConfigurationService } from '../feed/feed-config.service';
+import { MediaService } from '../media/media.service';
+import { PlanCardService } from './plan-card.service';
 import { PlansService } from './plans.service';
 
 describe('PlansService', () => {
@@ -10,6 +12,9 @@ describe('PlansService', () => {
       count: jest.fn(),
       findMany: jest.fn(),
       findUnique: jest.fn(),
+    },
+    planCard: {
+      findMany: jest.fn().mockResolvedValue([]),
     },
     boost: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -20,36 +25,37 @@ describe('PlansService', () => {
     userEvent: {
       groupBy: jest.fn().mockResolvedValue([]),
     },
+    $queryRaw: jest.fn().mockResolvedValue([]),
     findUserByIdOrClerkId: jest.fn(),
   };
   const redis = { bumpFeedRevision: jest.fn() };
   const configuration = { getConfiguration: jest.fn() };
+  const mediaService = {} as unknown as MediaService;
+  const planCards = new PlanCardService(prisma as unknown as PrismaService);
   const service = new PlansService(
     prisma as unknown as PrismaService,
     redis as unknown as RedisService,
     configuration as unknown as FeedConfigurationService,
+    mediaService,
+    planCards,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.planCard.findMany.mockResolvedValue([]);
+    prisma.$queryRaw.mockResolvedValue([]);
   });
 
   it('only lists active plans and applies bounded pagination', async () => {
-    prisma.plan.findMany.mockResolvedValue([]);
-    prisma.plan.count.mockResolvedValue(0);
-
     await service.findAll({ page: 2, limit: 25 });
 
-    expect(prisma.plan.findMany).toHaveBeenCalledWith(
+    expect(prisma.planCard.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { status: 'ACTIVE' },
+        where: {},
         skip: 25,
         take: 25,
       }),
     );
-    expect(prisma.plan.count).toHaveBeenCalledWith({
-      where: { status: 'ACTIVE' },
-    });
   });
 
   it('rejects invalid pagination instead of passing it to Prisma', async () => {

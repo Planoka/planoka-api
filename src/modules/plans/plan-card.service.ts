@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
   MediaProcessingStatus,
+  PlanCard,
   PlanCardMediaKind,
   PlanMediaType,
   Prisma,
@@ -87,6 +88,9 @@ export class PlanCardService {
 
     const firstVideo = videos[0];
     const firstPhoto = photos[0];
+    const photoUrls = photos
+      .filter((p) => p.processingStatus === MediaProcessingStatus.READY)
+      .map((p) => p.url);
     const videoReady =
       firstVideo && firstVideo.processingStatus === MediaProcessingStatus.READY;
     const videoUrl = videoReady
@@ -125,6 +129,7 @@ export class PlanCardService {
         categoryIds,
         mediaKind,
         coverUrl,
+        photoUrls,
         posterUrl,
         videoUrl,
         mediaCount: plan.media.length,
@@ -149,6 +154,7 @@ export class PlanCardService {
         categoryIds,
         mediaKind,
         coverUrl,
+        photoUrls,
         posterUrl,
         videoUrl,
         mediaCount: plan.media.length,
@@ -291,6 +297,121 @@ export class PlanCardService {
       upserted,
       deleted,
       mismatches,
+    };
+  }
+
+  /**
+   * Fetches boosted/favorited state for a viewer across a list of plan IDs
+   * in ONE query using = ANY($2::text[]).
+   */
+  async getViewerStateMap(
+    viewerId: string | undefined,
+    planIds: string[],
+  ): Promise<Map<string, { isBoosted: boolean; isFavorited: boolean }>> {
+    const result = new Map<string, { isBoosted: boolean; isFavorited: boolean }>();
+    if (!viewerId || planIds.length === 0) return result;
+
+    const rows = await this.prisma.$queryRaw<
+      Array<{ plan_id: string; is_boosted: boolean; is_favorited: boolean }>
+    >`
+      SELECT
+        plan_id,
+        bool_or(src = 'b') AS is_boosted,
+        bool_or(src = 'f') AS is_favorited
+      FROM (
+        SELECT plan_id, 'b' AS src
+        FROM boosts
+        WHERE user_id = ${viewerId} AND plan_id = ANY(${planIds}::text[])
+        UNION ALL
+        SELECT plan_id, 'f' AS src
+        FROM favorites
+        WHERE user_id = ${viewerId} AND plan_id = ANY(${planIds}::text[])
+      ) s
+      GROUP BY plan_id
+    `;
+
+    for (const row of rows) {
+      result.set(row.plan_id, {
+        isBoosted: Boolean(row.is_boosted),
+        isFavorited: Boolean(row.is_favorited),
+      });
+    }
+    return result;
+  }
+
+  mapCardToResponse(
+    card: PlanCard,
+    viewerState?: { isBoosted: boolean; isFavorited: boolean },
+  ) {
+    const media =
+      card.mediaKind === PlanCardMediaKind.VIDEO
+        ? [
+            {
+              type: 'VIDEO',
+              url: card.videoUrl ?? card.posterUrl ?? '',
+              posterUrl: card.posterUrl,
+              streamUrl: card.videoUrl,
+              processingStatus: card.videoUrl ? 'READY' : 'PROCESSING',
+            },
+          ]
+        : card.coverUrl
+          ? [
+              {
+                type: 'PHOTO',
+                url: card.coverUrl,
+                posterUrl: card.posterUrl,
+                streamUrl: null,
+                processingStatus: 'READY',
+              },
+            ]
+          : [];
+
+    return {
+      id: card.planId,
+      planId: card.planId,
+      userId: card.authorId,
+      authorId: card.authorId,
+      titre: card.title,
+      title: card.title,
+      description: card.excerpt,
+      excerpt: card.excerpt,
+      ville: card.city,
+      city: card.city,
+      categoryIds: card.categoryIds,
+      mediaKind: card.mediaKind,
+      coverUrl: card.coverUrl,
+      posterUrl: card.posterUrl,
+      videoUrl: card.videoUrl,
+      mediaCount: card.mediaCount,
+      reelFormat: card.reelFormat,
+      reelReadyAt: card.reelReadyAt,
+      isFeatured: card.isFeatured,
+      showInReels: card.showInReels,
+      boostsCount: card.boostsCount,
+      favoritesCount: card.favoritesCount,
+      commentsCount: card.commentsCount,
+      sharesCount: card.sharesCount,
+      popularity: card.popularity,
+      createdAt: card.publishedAt,
+      publishedAt: card.publishedAt,
+      user: {
+        id: card.authorId,
+        nom: card.authorName,
+        username: card.authorUsername,
+        avatarUrl: card.authorAvatar,
+      },
+      media,
+      _count: {
+        boosts: card.boostsCount,
+        favorites: card.favoritesCount,
+        comments: card.commentsCount,
+      },
+      ...(viewerState
+        ? {
+            isBoosted: viewerState.isBoosted,
+            isFavorited: viewerState.isFavorited,
+          }
+        : {}),
     };
   }
 }

@@ -3,11 +3,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EventType, FeedSource, Prisma } from '@prisma/client';
+import { EventType, FeedSource, PlanCard, Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { FeedConfigurationService } from './feed-config.service';
+import { PlanCardService } from '../plans/plan-card.service';
 import {
   composeFeedPage,
   RankedFeedCandidate,
@@ -22,28 +23,18 @@ const SESSION_TTL_SECONDS = 30 * 60;
 const MAX_LIMIT = 50;
 const CANDIDATE_LIMIT = 600;
 
-const feedPlanInclude = {
-  media: { orderBy: { position: 'asc' as const } },
-  categories: true,
-  user: { select: { id: true, nom: true, avatarUrl: true } },
-  _count: { select: { favorites: true, comments: true, boosts: true } },
-} satisfies Prisma.PlanInclude;
-
-type FeedPlan = Prisma.PlanGetPayload<{ include: typeof feedPlanInclude }>;
-const feedCandidateSelect = {
-  id: true,
-  userId: true,
-  ville: true,
-  createdAt: true,
-  isFeatured: true,
-  boostsCount: true,
-  sharesCount: true,
-  categories: { select: { id: true } },
-  _count: { select: { favorites: true, comments: true, boosts: true } },
-} satisfies Prisma.PlanSelect;
-type FeedCandidate = Prisma.PlanGetPayload<{
-  select: typeof feedCandidateSelect;
-}>;
+type FeedCandidate = {
+  id: string;
+  userId: string;
+  ville: string;
+  createdAt: Date;
+  isFeatured: boolean;
+  boostsCount: number;
+  sharesCount: number;
+  categoryIds: string[];
+  categories: Array<{ id: string }>;
+  _count: { favorites: number; comments: number; boosts: number };
+};
 type CandidateRef = { id: string; score: number };
 type PageEntry = { id: string; source: FeedSource; score: number };
 
@@ -53,6 +44,7 @@ export class FeedService {
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly configuration: FeedConfigurationService,
+    private readonly planCards: PlanCardService,
   ) {}
 
   async getRecommended(
@@ -64,7 +56,7 @@ export class FeedService {
       refresh?: boolean;
     } = {},
   ): Promise<{
-    plans: Array<FeedPlan & { source?: FeedSource }>;
+    plans: Array<Record<string, unknown>>;
     sessionId: string;
   }> {
     const page = options.page ?? 1;
@@ -101,9 +93,19 @@ export class FeedService {
         user.ville,
         interests,
       );
+      const viewerStateMap = await this.planCards.getViewerStateMap(
+        user.id,
+        legacyPlans.map((p) => p.id),
+      );
       return {
         sessionId,
-        plans: await this.attachViewerState(legacyPlans, user.id, user.id),
+        plans: legacyPlans.map((p) => ({
+          ...p,
+          ...(viewerStateMap.get(p.id) ?? {
+            isBoosted: false,
+            isFavorited: false,
+          }),
+        })),
       };
     }
 
@@ -212,24 +214,34 @@ export class FeedService {
       await this.redis.set(sessionKey, sessionEntries, SESSION_TTL_SECONDS);
     }
     const entries = sessionEntries.slice((page - 1) * limit, page * limit);
+    const entryIds = entries.map((entry) => entry.id);
 
-    const plans = await this.prisma.plan.findMany({
-      relationLoadStrategy: 'join',
-      where: {
-        id: { in: entries.map((entry) => entry.id) },
-        status: 'ACTIVE',
-      },
-      include: feedPlanInclude,
-    });
-    const byId = new Map(plans.map((plan) => [plan.id, plan]));
+    const [cards, viewerStateMap] = await Promise.all([
+      entryIds.length
+        ? this.prisma.planCard.findMany({
+            where: { planId: { in: entryIds } },
+          })
+        : Promise.resolve([] as PlanCard[]),
+      this.planCards.getViewerStateMap(user.id, entryIds),
+    ]);
+    const byId = new Map(cards.map((card) => [card.planId, card]));
     const ordered = entries.flatMap((entry) => {
-      const plan = byId.get(entry.id);
-      return plan ? [{ ...plan, source: entry.source }] : [];
+      const card = byId.get(entry.id);
+      if (!card) return [];
+      const state = viewerStateMap.get(card.planId) ?? {
+        isBoosted: false,
+        isFavorited: false,
+      };
+      return [
+        {
+          ...this.planCards.mapCardToResponse(card, state),
+          source: entry.source,
+        },
+      ];
     });
-    const enriched = await this.attachViewerState(ordered, user.id, user.id);
     return {
       sessionId,
-      plans: enriched,
+      plans: ordered,
     };
   }
 
@@ -237,73 +249,47 @@ export class FeedService {
     clerkId: string,
     userVille: string | null,
     interests: Array<{ categorieId: string }>,
-  ): Promise<FeedPlan[]> {
+  ): Promise<Array<ReturnType<PlanCardService['mapCardToResponse']>>> {
     const cacheKey = `feed:recommended:${clerkId}`;
     const cached: unknown = await this.redis.get(cacheKey);
-    if (Array.isArray(cached)) return cached as FeedPlan[];
+    if (Array.isArray(cached)) {
+      return cached as Array<ReturnType<PlanCardService['mapCardToResponse']>>;
+    }
 
     const since30d = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const plans = await this.prisma.plan.findMany({
-      where: { status: 'ACTIVE', createdAt: { gte: since30d } },
+    const cards = await this.prisma.planCard.findMany({
+      where: { publishedAt: { gte: since30d } },
       take: 100,
-      include: feedPlanInclude,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ publishedAt: 'desc' }, { planId: 'desc' }],
     });
     const categoryIds = new Set(
       interests.map((interest) => interest.categorieId),
     );
-    const scored = plans.map((plan) => {
-      const ageDays = (Date.now() - plan.createdAt.getTime()) / 86_400_000;
+    const scored = cards.map((card) => {
+      const ageDays = (Date.now() - card.publishedAt.getTime()) / 86_400_000;
       const freshness = Math.max(0, 30 - ageDays);
       const popularity = Math.min(
         40,
-        plan._count.favorites * 5 +
-          plan._count.boosts * 4 +
-          plan._count.comments,
+        card.favoritesCount * 5 + card.boostsCount * 4 + card.commentsCount,
       );
-      const relevance = plan.categories.some((category) =>
-        categoryIds.has(category.id),
-      )
+      const relevance = card.categoryIds.some((id) => categoryIds.has(id))
         ? 20
         : 0;
       const cityBonus =
-        userVille && plan.ville.toLowerCase() === userVille.toLowerCase()
+        userVille && card.city.toLowerCase() === userVille.toLowerCase()
           ? 0.2
           : 0;
       return {
-        plan,
+        card,
         score: Math.round(
           (freshness + popularity + relevance) * (1 + cityBonus),
         ),
       };
     });
     const sorted = scored.sort((a, b) => b.score - a.score);
-    let result: FeedPlan[];
-    if (interests.length === 0) {
-      const buckets = new Map<string, FeedPlan[]>();
-      for (const { plan } of sorted) {
-        const key = plan.categories[0]?.id ?? '__uncategorized__';
-        const list = buckets.get(key);
-        if (list) list.push(plan);
-        else buckets.set(key, [plan]);
-      }
-      result = [];
-      const keys = Array.from(buckets.keys());
-      while (result.length < 20) {
-        let added = false;
-        for (const key of keys) {
-          if (result.length >= 20) break;
-          const list = buckets.get(key);
-          if (list && list.length > 0) {
-            result.push(list.shift()!);
-            added = true;
-          }
-        }
-        if (!added) break;
-      }
-    } else {
-      result = sorted.slice(0, 20).map(({ plan }) => plan);
-    }
+    const result = sorted
+      .slice(0, 20)
+      .map(({ card }) => this.planCards.mapCardToResponse(card));
     await this.redis.set(cacheKey, result, 600);
     return result;
   }
@@ -357,39 +343,130 @@ export class FeedService {
           (cached as CandidateRef[][]).flat().map((candidate) => candidate.id),
         ),
       ];
-      candidates = ids.length
-        ? await this.prisma.plan.findMany({
-            where: { id: { in: ids }, status: 'ACTIVE' },
-            select: feedCandidateSelect,
+      const rows = ids.length
+        ? await this.prisma.planCard.findMany({
+            where: { planId: { in: ids } },
+            select: {
+              planId: true,
+              authorId: true,
+              city: true,
+              publishedAt: true,
+              isFeatured: true,
+              boostsCount: true,
+              favoritesCount: true,
+              commentsCount: true,
+              sharesCount: true,
+              categoryIds: true,
+            },
           })
         : [];
+      candidates = rows.map((row) => ({
+        id: row.planId,
+        userId: row.authorId,
+        ville: row.city,
+        createdAt: row.publishedAt,
+        isFeatured: row.isFeatured,
+        boostsCount: row.boostsCount,
+        sharesCount: row.sharesCount,
+        categoryIds: row.categoryIds,
+        categories: row.categoryIds.map((id) => ({ id })),
+        _count: {
+          favorites: row.favoritesCount,
+          comments: row.commentsCount,
+          boosts: row.boostsCount,
+        },
+      }));
     } else {
       const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-      const [recentCandidates, featuredPlans] = await Promise.all([
-        this.prisma.plan.findMany({
+      const interestCategoryIds = Array.from(
+        new Set([
+          ...explicitInterests,
+          ...Array.from(affinity.entries())
+            .filter(([, score]) => score > 0.25)
+            .map(([id]) => id),
+        ]),
+      );
+      const followedIds = Array.from(followedUsers);
+      const cardCandidateSelect = {
+        planId: true,
+        authorId: true,
+        city: true,
+        publishedAt: true,
+        isFeatured: true,
+        boostsCount: true,
+        favoritesCount: true,
+        commentsCount: true,
+        sharesCount: true,
+        categoryIds: true,
+      } satisfies Prisma.PlanCardSelect;
+
+      // Run the 3 pool queries in parallel directly on PlanCard (no joins)
+      const [interestCards, followingCards, discoveryCards] = await Promise.all([
+        interestCategoryIds.length > 0
+          ? this.prisma.planCard.findMany({
+              where: {
+                publishedAt: { gte: since },
+                authorId: { not: user.id },
+                categoryIds: { hasSome: interestCategoryIds },
+              },
+              take: 250,
+              orderBy: [{ publishedAt: 'desc' }, { planId: 'desc' }],
+              select: cardCandidateSelect,
+            })
+          : user.ville
+            ? this.prisma.planCard.findMany({
+                where: {
+                  publishedAt: { gte: since },
+                  authorId: { not: user.id },
+                  city: { equals: user.ville, mode: 'insensitive' },
+                },
+                take: 200,
+                orderBy: [{ publishedAt: 'desc' }, { planId: 'desc' }],
+                select: cardCandidateSelect,
+              })
+            : Promise.resolve([]),
+        followedIds.length > 0
+          ? this.prisma.planCard.findMany({
+              where: {
+                publishedAt: { gte: since },
+                authorId: { in: followedIds },
+              },
+              take: 200,
+              orderBy: [{ publishedAt: 'desc' }, { planId: 'desc' }],
+              select: cardCandidateSelect,
+            })
+          : Promise.resolve([]),
+        this.prisma.planCard.findMany({
           where: {
-            status: 'ACTIVE',
-            createdAt: { gte: since },
-            userId: { not: user.id },
+            OR: [{ publishedAt: { gte: since } }, { isFeatured: true }],
+            authorId: { not: user.id },
           },
-          take: CANDIDATE_LIMIT,
-          orderBy: { createdAt: 'desc' },
-          select: feedCandidateSelect,
-        }),
-        this.prisma.plan.findMany({
-          where: {
-            status: 'ACTIVE',
-            isFeatured: true,
-            userId: { not: user.id },
-          },
-          take: 30,
-          orderBy: { updatedAt: 'desc' },
-          select: feedCandidateSelect,
+          take: 250,
+          orderBy: [{ popularity: 'desc' }, { publishedAt: 'desc' }, { planId: 'desc' }],
+          select: cardCandidateSelect,
         }),
       ]);
+
       const mergedMap = new Map<string, FeedCandidate>();
-      for (const p of [...featuredPlans, ...recentCandidates]) {
-        if (!mergedMap.has(p.id)) mergedMap.set(p.id, p);
+      for (const row of [...interestCards, ...followingCards, ...discoveryCards]) {
+        if (!mergedMap.has(row.planId)) {
+          mergedMap.set(row.planId, {
+            id: row.planId,
+            userId: row.authorId,
+            ville: row.city,
+            createdAt: row.publishedAt,
+            isFeatured: row.isFeatured,
+            boostsCount: row.boostsCount,
+            sharesCount: row.sharesCount,
+            categoryIds: row.categoryIds,
+            categories: row.categoryIds.map((id) => ({ id })),
+            _count: {
+              favorites: row.favoritesCount,
+              comments: row.commentsCount,
+              boosts: row.boostsCount,
+            },
+          });
+        }
       }
       candidates = Array.from(mergedMap.values());
     }
@@ -423,7 +500,7 @@ export class FeedService {
     const now = Date.now();
     for (const plan of candidates) {
       if (seen.has(plan.id)) continue;
-      const categoryIds = plan.categories.map((category) => category.id);
+      const categoryIds = plan.categoryIds;
       if (categoryIds.some((id) => hiddenCategories.has(id))) continue;
 
       const hasInterest = categoryIds.some((id) => explicitInterests.has(id));
@@ -507,69 +584,6 @@ export class FeedService {
     return candidates;
   }
 
-  private async attachViewerState<T extends { id: string }>(
-    plans: T[],
-    viewerIdOrClerkId?: string,
-    knownViewerId?: string,
-  ): Promise<
-    Array<
-      T & { isBoosted?: boolean; isFavorited?: boolean; viewsCount: number }
-    >
-  > {
-    if (plans.length === 0) return [];
-    const planIds = plans.map((plan) => plan.id);
-
-    const resolvedViewerId =
-      knownViewerId ??
-      (viewerIdOrClerkId
-        ? (await this.prisma.findUserByIdOrClerkId(viewerIdOrClerkId))?.id
-        : undefined);
-
-    if (!resolvedViewerId) {
-      const viewRows = await this.prisma.userEvent.groupBy({
-        by: ['planId'],
-        where: { planId: { in: planIds }, eventType: EventType.VIEW },
-        _count: { id: true },
-      });
-      const viewsByPlan = new Map(
-        viewRows.map((row) => [row.planId, row._count.id]),
-      );
-      return plans.map((plan) => ({
-        ...plan,
-        viewsCount: viewsByPlan.get(plan.id) ?? 0,
-      }));
-    }
-
-    const [viewRows, boosts, favorites] = await Promise.all([
-      this.prisma.userEvent.groupBy({
-        by: ['planId'],
-        where: { planId: { in: planIds }, eventType: EventType.VIEW },
-        _count: { id: true },
-      }),
-      this.prisma.boost.findMany({
-        where: { userId: resolvedViewerId, planId: { in: planIds } },
-        select: { planId: true },
-      }),
-      this.prisma.favorite.findMany({
-        where: { userId: resolvedViewerId, planId: { in: planIds } },
-        select: { planId: true },
-      }),
-    ]);
-
-    const viewsByPlan = new Map(
-      viewRows.map((row) => [row.planId, row._count.id]),
-    );
-    const boostedSet = new Set(boosts.map((b) => b.planId));
-    const favoritedSet = new Set(favorites.map((f) => f.planId));
-
-    return plans.map((plan) => ({
-      ...plan,
-      viewsCount: viewsByPlan.get(plan.id) ?? 0,
-      isBoosted: boostedSet.has(plan.id),
-      isFavorited: favoritedSet.has(plan.id),
-    }));
-  }
-
   async getTopWeekly(
     viewerClerkId?: string,
     options: { page?: number; limit?: number } = {},
@@ -585,17 +599,36 @@ export class FeedService {
       );
     }
 
-    const cacheKey = `feed:top_weekly:p${page}:l${limit}`;
+    const cacheKey = `feed:top_weekly:v2:p${page}:l${limit}`;
     const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    const plans = await this.redis.getOrSet<FeedPlan[]>(cacheKey, 60, () =>
-      this.prisma.plan.findMany({
-        where: { status: 'ACTIVE', createdAt: { gte: since7d } },
-        skip: (page - 1) * limit,
-        take: limit,
-        include: feedPlanInclude,
-        orderBy: [{ boostsCount: 'desc' }, { createdAt: 'desc' }],
-      }),
+    const [cards, viewer] = await Promise.all([
+      this.redis.getOrSet(cacheKey, 60, () =>
+        this.prisma.planCard.findMany({
+          where: { publishedAt: { gte: since7d } },
+          skip: (page - 1) * limit,
+          take: limit,
+          orderBy: [{ boostsCount: 'desc' }, { publishedAt: 'desc' }, { planId: 'desc' }],
+        }),
+      ),
+      viewerClerkId
+        ? this.prisma.findUserByIdOrClerkId(viewerClerkId)
+        : Promise.resolve(null),
+    ]);
+
+    const viewerStateMap = await this.planCards.getViewerStateMap(
+      viewer?.id,
+      cards.map((c) => c.planId),
     );
-    return this.attachViewerState(plans, viewerClerkId);
+    return cards.map((card) =>
+      this.planCards.mapCardToResponse(
+        card,
+        viewer
+          ? (viewerStateMap.get(card.planId) ?? {
+              isBoosted: false,
+              isFavorited: false,
+            })
+          : undefined,
+      ),
+    );
   }
 }

@@ -141,10 +141,55 @@ export class PlansService {
     }
     const skip = (page - 1) * limit;
 
+    let viewerId: string | undefined;
     let isViewingOwnPlans = false;
-    if (query.userId && query.viewerClerkId) {
+    if (query.viewerClerkId) {
       const viewer = await this.prisma.findUserByIdOrClerkId(query.viewerClerkId);
-      isViewingOwnPlans = Boolean(viewer && viewer.id === query.userId);
+      viewerId = viewer?.id;
+      isViewingOwnPlans = Boolean(query.userId && viewer && viewer.id === query.userId);
+    }
+
+    // Fast path on PlanCard (no joins) for public ACTIVE lists by author / category / city
+    if (!isViewingOwnPlans && !query.favoritedBy && !query.boostedBy && !query.search) {
+      const cardWhere: Prisma.PlanCardWhereInput = {};
+      if (query.userId) cardWhere.authorId = query.userId;
+      if (query.ville) cardWhere.city = { contains: query.ville, mode: 'insensitive' };
+      if (query.categoryId) {
+        const cat = await this.prisma.category.findFirst({
+          where: { OR: [{ id: query.categoryId }, { slug: query.categoryId }] },
+          select: { id: true },
+        });
+        if (!cat) {
+          return { data: [], meta: { total: 0, page, lastPage: 0 } };
+        }
+        cardWhere.categoryIds = { has: cat.id };
+      }
+      const cards = await this.prisma.planCard.findMany({
+        where: cardWhere,
+        orderBy: [{ publishedAt: 'desc' }, { planId: 'desc' }],
+        skip,
+        take: limit,
+      });
+      const viewerStateMap = await this.planCards.getViewerStateMap(
+        viewerId,
+        cards.map((c) => c.planId),
+      );
+      const data = cards.map((card) =>
+        this.planCards.mapCardToResponse(
+          card,
+          viewerId
+            ? (viewerStateMap.get(card.planId) ?? { isBoosted: false, isFavorited: false })
+            : undefined,
+        ),
+      );
+      return {
+        data,
+        meta: {
+          total: data.length,
+          page,
+          lastPage: page,
+        },
+      };
     }
 
     const where: Prisma.PlanWhereInput = isViewingOwnPlans

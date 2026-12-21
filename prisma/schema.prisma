@@ -162,6 +162,7 @@ model User {
   notificationPreference NotificationPreference?
   scheduledPushes        ScheduledPush[]
 
+  @@index([nom])
   @@map("users")
 }
 
@@ -539,6 +540,7 @@ model PlanCard {
   categoryIds    String[]          @default([]) @map("category_ids")
   mediaKind      PlanCardMediaKind @default(NONE) @map("media_kind")
   coverUrl       String?           @map("cover_url")
+  photoUrls      String[]          @default([]) @map("photo_urls")
   posterUrl      String?           @map("poster_url")
   videoUrl       String?           @map("video_url")
   mediaCount     Int               @default(0) @map("media_count")

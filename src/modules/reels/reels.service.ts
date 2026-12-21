@@ -7,6 +7,7 @@ import {
   EventType,
   FeedSource,
   MediaProcessingStatus,
+  PlanCard,
   Prisma,
   ReelLaunchStatus,
   ReelFormat,
@@ -16,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { FeedConfigurationService } from '../feed/feed-config.service';
+import { PlanCardService } from '../plans/plan-card.service';
 import {
   composeFeedPage,
   RankedFeedCandidate,
@@ -83,6 +85,7 @@ export class ReelsService {
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly configuration: FeedConfigurationService,
+    private readonly planCards: PlanCardService,
   ) {}
 
   async getFeed(
@@ -310,73 +313,88 @@ export class ReelsService {
 
     const entries = sessionEntries.slice((page - 1) * limit, page * limit);
     const entryIds = entries.map((entry) => entry.id);
-    const [plans, favorites, boosts] = await Promise.all([
-      this.prisma.plan.findMany({
-        relationLoadStrategy: 'join',
-        where: {
-          id: { in: entryIds },
-          status: 'ACTIVE',
-          showInReels: true,
-        },
-        include: reelPlanInclude,
-      }),
-      this.prisma.favorite.findMany({
-        where: {
-          userId: user.id,
-          planId: { in: entryIds },
-        },
-        select: { planId: true },
-      }),
-      this.prisma.boost.findMany({
-        where: {
-          userId: user.id,
-          planId: { in: entryIds },
-        },
-        select: { planId: true },
-      }),
+    const [cards, viewerStateMap] = await Promise.all([
+      entryIds.length
+        ? this.prisma.planCard.findMany({
+            where: {
+              planId: { in: entryIds },
+              showInReels: true,
+            },
+          })
+        : Promise.resolve([] as PlanCard[]),
+      this.planCards.getViewerStateMap(user.id, entryIds),
     ]);
-    const planById = new Map(plans.map((plan) => [plan.id, plan]));
-    const favoriteIds = new Set(favorites.map((row) => row.planId));
-    const boostIds = new Set(boosts.map((row) => row.planId));
+    const cardById = new Map(cards.map((card) => [card.planId, card]));
 
     return {
       page,
       sessionId,
       items: entries.flatMap((entry) => {
-        const plan = planById.get(entry.id);
-        if (!plan) return [];
+        const card = cardById.get(entry.id);
+        if (!card) return [];
+        const viewerState = viewerStateMap.get(card.planId) ?? {
+          isBoosted: false,
+          isFavorited: false,
+        };
+        const media =
+          card.reelFormat === ReelFormat.VIDEO && card.videoUrl
+            ? [
+                {
+                  url: card.videoUrl,
+                  type: 'VIDEO' as const,
+                  width: null,
+                  height: null,
+                  posterUrl: card.posterUrl,
+                  streamUrl: card.videoUrl,
+                  durationMs: null,
+                },
+              ]
+            : card.photoUrls?.length
+              ? card.photoUrls.map((url) => ({
+                  url,
+                  type: 'PHOTO' as const,
+                  width: null,
+                  height: null,
+                  posterUrl: null,
+                  streamUrl: null,
+                  durationMs: null,
+                }))
+              : card.coverUrl
+                ? [
+                    {
+                      url: card.coverUrl,
+                      type: 'PHOTO' as const,
+                      width: null,
+                      height: null,
+                      posterUrl: card.posterUrl,
+                      streamUrl: null,
+                      durationMs: null,
+                    },
+                  ]
+                : [];
         return [
           {
-            planId: plan.id,
-            reelFormat: plan.reelFormat,
-            media: plan.media
-              .filter(
-                (media) =>
-                  media.processingStatus === MediaProcessingStatus.READY,
-              )
-              .map((media) => ({
-                url: media.url,
-                type: media.type,
-                width: media.width,
-                height: media.height,
-                posterUrl: media.posterUrl,
-                streamUrl: media.streamUrl,
-                durationMs: media.durationMs,
-              })),
-            title: plan.titre,
-            description: plan.description,
-            ville: plan.ville,
-            categories: plan.categories,
-            author: plan.user,
+            planId: card.planId,
+            reelFormat: card.reelFormat,
+            media,
+            title: card.title,
+            description: card.excerpt,
+            ville: card.city,
+            categoryIds: card.categoryIds,
+            author: {
+              id: card.authorId,
+              nom: card.authorName,
+              avatarUrl: card.authorAvatar,
+            },
             counters: {
-              boosts: plan.boostsCount,
-              favorites: plan._count.favorites,
-              comments: plan._count.comments,
-              shares: plan.sharesCount,
+              boosts: card.boostsCount,
+              favorites: card.favoritesCount,
+              comments: card.commentsCount,
+              shares: card.sharesCount,
             },
             viewerState: {
-              boosted: boostIds.has(plan.id),
-              favorited: favoriteIds.has(plan.id),
+              boosted: viewerState.isBoosted,
+              favorited: viewerState.isFavorited,
             },
             source: entry.source,
           },
