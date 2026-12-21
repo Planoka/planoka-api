@@ -568,6 +568,16 @@ export class ReelsService {
             planId: card.planId,
             reelFormat: card.reelFormat,
             media,
+            music: card.musicTrackId
+              ? {
+                  trackId: card.musicTrackId,
+                  title: card.musicTitle ?? '',
+                  artist: card.musicArtist ?? '',
+                  artworkUrl: card.musicArtworkUrl ?? null,
+                  startSec: card.musicStartSec ?? 0,
+                  muteVideoAudio: Boolean(card.muteVideoAudio),
+                }
+              : null,
             title: card.title,
             description: card.excerpt,
             ville: card.city,

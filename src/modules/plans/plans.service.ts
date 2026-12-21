@@ -383,6 +383,12 @@ export class PlansService {
           status: 'ACTIVE',
           showInReels: dto.showInReels ?? true,
           ...eligibility,
+          musicTrackId: dto.musicTrackId ?? null,
+          musicTitle: dto.musicTitle ?? null,
+          musicArtist: dto.musicArtist ?? null,
+          musicArtworkUrl: dto.musicArtworkUrl ?? null,
+          musicStartSec: dto.musicStartSec ?? 0,
+          muteVideoAudio: dto.muteVideoAudio ?? false,
           userId: user.id,
           media: { create: media },
           categories: {
@@ -524,6 +530,22 @@ export class PlansService {
           : {}),
       ...(dto.showInReels !== undefined
         ? { showInReels: dto.showInReels }
+        : {}),
+      ...(dto.musicTrackId !== undefined
+        ? { musicTrackId: dto.musicTrackId }
+        : {}),
+      ...(dto.musicTitle !== undefined ? { musicTitle: dto.musicTitle } : {}),
+      ...(dto.musicArtist !== undefined
+        ? { musicArtist: dto.musicArtist }
+        : {}),
+      ...(dto.musicArtworkUrl !== undefined
+        ? { musicArtworkUrl: dto.musicArtworkUrl }
+        : {}),
+      ...(dto.musicStartSec !== undefined
+        ? { musicStartSec: dto.musicStartSec }
+        : {}),
+      ...(dto.muteVideoAudio !== undefined
+        ? { muteVideoAudio: dto.muteVideoAudio }
         : {}),
       ...(eligibility ?? {}),
       ...(media === undefined

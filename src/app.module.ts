@@ -21,6 +21,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { SearchModule } from './modules/search/search.module';
 import { ReelsModule } from './modules/reels/reels.module';
+import { MusicModule } from './modules/music/music.module';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { ReelsModule } from './modules/reels/reels.module';
     NotificationsModule,
     SearchModule,
     ReelsModule,
+    MusicModule,
   ],
   controllers: [AppController],
   providers: [AppService],
