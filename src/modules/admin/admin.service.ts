@@ -13,6 +13,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PlanCardService } from '../plans/plan-card.service';
+import { FeedFanoutService } from '../feed/feed-fanout.service';
+import { runInBackground } from '../../common/serverless/background';
 import { AuthRateLimiterService } from './auth-rate-limiter.service';
 import { AdminLoginDto } from './dto/admin-login.dto';
 import { CreateAdminUserDto } from './dto/create-admin-user.dto';
@@ -43,6 +45,7 @@ export class AdminService {
     private readonly redis: RedisService,
     private readonly notifications: NotificationsService,
     @Optional() private readonly planCards?: PlanCardService,
+    @Optional() private readonly fanout?: FeedFanoutService,
   ) {}
 
   // ─── Authentification Administrateur ─────────────────────────
@@ -740,6 +743,9 @@ export class AdminService {
       await tx.plan.delete({ where: { id } });
       await this.planCards?.deleteByPlanId(tx, id);
     });
+    if (this.fanout?.isEnabled()) {
+      runInBackground(this.fanout.removePlan(id));
+    }
     await this.redis.bumpFeedRevision();
     await this.recordAuditLog({
       action: 'PLAN_DELETED',
@@ -895,6 +901,9 @@ export class AdminService {
       return saved;
     });
     if (data.status === PlanStatus.ACTIVE) {
+      if (this.fanout?.isEnabled()) {
+        runInBackground(this.fanout.fanOutPlan(updated.id));
+      }
       await this.notifications.notifyPlanStatus({
         recipientId: updated.userId,
         planId: updated.id,
@@ -912,13 +921,18 @@ export class AdminService {
           city: updated.ville,
         });
       }
-    } else if (data.status === PlanStatus.REJECTED) {
-      await this.notifications.notifyPlanStatus({
-        recipientId: updated.userId,
-        planId: updated.id,
-        planTitle: updated.titre,
-        status: 'REJECTED',
-      });
+    } else if (data.status === PlanStatus.REJECTED || data.status === PlanStatus.ARCHIVED) {
+      if (this.fanout?.isEnabled()) {
+        runInBackground(this.fanout.removePlan(updated.id));
+      }
+      if (data.status === PlanStatus.REJECTED) {
+        await this.notifications.notifyPlanStatus({
+          recipientId: updated.userId,
+          planId: updated.id,
+          planTitle: updated.titre,
+          status: 'REJECTED',
+        });
+      }
     } else if (data.isFeatured === true) {
       await this.notifications.createInAppNotification({
         userId: updated.userId,

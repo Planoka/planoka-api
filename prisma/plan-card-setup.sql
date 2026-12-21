@@ -19,3 +19,5 @@ ALTER TABLE plan_cards ENABLE ROW LEVEL SECURITY;
 
 CREATE INDEX IF NOT EXISTS users_nom_trgm_gin_idx
   ON users USING GIN (nom gin_trgm_ops);
+
+ALTER TABLE user_feed_items ENABLE ROW LEVEL SECURITY;

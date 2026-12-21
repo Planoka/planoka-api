@@ -2,12 +2,14 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { EventType, FeedSource, PlanCard, Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { FeedConfigurationService } from './feed-config.service';
+import { FeedFanoutService } from './feed-fanout.service';
 import { PlanCardService } from '../plans/plan-card.service';
 import {
   composeFeedPage,
@@ -77,6 +79,7 @@ export class FeedService {
     private readonly redis: RedisService,
     private readonly configuration: FeedConfigurationService,
     private readonly planCards: PlanCardService,
+    @Optional() private readonly fanout?: FeedFanoutService,
   ) {}
 
   async getRecommended(
@@ -458,6 +461,10 @@ export class FeedService {
       ReturnType<FeedConfigurationService['getConfiguration']>
     >['settings'],
   ): Promise<Record<FeedSource, RankedFeedCandidate[]>> {
+    if (this.fanout?.isEnabled()) {
+      return this.fanout.getPoolsForUser(user, seen);
+    }
+
     const sources = [
       FeedSource.INTEREST,
       FeedSource.FOLLOWING,

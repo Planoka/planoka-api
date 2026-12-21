@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Optional } from '@nestjs/common';
 import { LocationSource, MediaProcessingStatus, PlanMediaType, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
@@ -6,8 +6,10 @@ import { CreatePlanDto } from './dto/create-plan.dto';
 import { UpdatePlanDto } from './dto/update-plan.dto';
 import { assertExclusiveMedia, computeReelFormat } from './reel-format';
 import { FeedConfigurationService } from '../feed/feed-config.service';
+import { FeedFanoutService } from '../feed/feed-fanout.service';
 import { MediaService } from '../media/media.service';
 import { PlanCardService } from './plan-card.service';
+import { runInBackground } from '../../common/serverless/background';
 import {
   BaseCursorPayload,
   buildCursorPage,
@@ -29,6 +31,7 @@ export class PlansService {
     private readonly configuration: FeedConfigurationService,
     private readonly mediaService: MediaService,
     private readonly planCards: PlanCardService,
+    @Optional() private readonly fanout?: FeedFanoutService,
   ) {}
 
   private normalizeMedia(media: CreatePlanDto['media'] = []) {
@@ -332,6 +335,9 @@ export class PlansService {
       this.redis.bumpFeedRevision(),
       this.redis.recordUserActivity(user.id),
     ]);
+    if (this.fanout?.isEnabled()) {
+      runInBackground(this.fanout.fanOutPlan(plan.id));
+    }
     return plan;
   }
 
@@ -466,6 +472,9 @@ export class PlansService {
       await this.planCards.deleteByPlanId(tx, id);
     });
     await this.redis.bumpFeedRevision();
+    if (this.fanout?.isEnabled()) {
+      runInBackground(this.fanout.removePlan(id));
+    }
     return { success: true, message: 'Plan supprimé avec succès' };
   }
 
