@@ -542,6 +542,8 @@ model PlanCard {
   title          String            @db.VarChar(120)
   excerpt        String            @db.VarChar(140)
   city           String            @db.VarChar(80)
+  latitude       Float?
+  longitude      Float?
   categoryIds    String[]          @default([]) @map("category_ids")
   mediaKind      PlanCardMediaKind @default(NONE) @map("media_kind")
   coverUrl       String?           @map("cover_url")
@@ -557,6 +559,7 @@ model PlanCard {
   favoritesCount Int               @default(0) @map("favorites_count")
   commentsCount  Int               @default(0) @map("comments_count")
   sharesCount    Int               @default(0) @map("shares_count")
+  viewsCount     Int               @default(0) @map("views_count")
   popularity     Float             @default(0)
   searchVector   Unsupported("tsvector")? @map("search_vector")
   publishedAt    DateTime          @map("published_at")

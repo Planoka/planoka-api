@@ -2,9 +2,11 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
+import { PlanCardService } from '../plans/plan-card.service';
 import { CreateEventDto } from './dto/create-event.dto';
 import { EventType, UsageSurface } from '@prisma/client';
 
@@ -13,6 +15,7 @@ export class EventsService {
   constructor(
     private prisma: PrismaService,
     private readonly redis: RedisService,
+    @Optional() private readonly planCards?: PlanCardService,
   ) {}
 
   async create(clerkId: string, dto: CreateEventDto) {
@@ -59,6 +62,9 @@ export class EventsService {
         clientEventId: dto.clientEventId,
       },
     });
+    if (dto.type === EventType.VIEW && this.planCards) {
+      await this.planCards.adjustCounters(this.prisma, dto.planId, { views: 1 });
+    }
     if (
       dto.sessionId &&
       (dto.type === EventType.IMPRESSION || dto.type === EventType.VIEW) &&

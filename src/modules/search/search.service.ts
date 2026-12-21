@@ -70,13 +70,14 @@ export class SearchService {
               SELECT
                 plan_id AS "planId", author_id AS "authorId", author_name AS "authorName",
                 author_username AS "authorUsername", author_avatar AS "authorAvatar",
-                title, excerpt, city, category_ids AS "categoryIds",
+                title, excerpt, city, latitude, longitude, category_ids AS "categoryIds",
                 media_kind AS "mediaKind", cover_url AS "coverUrl", photo_urls AS "photoUrls",
                 poster_url AS "posterUrl", video_url AS "videoUrl", media_count AS "mediaCount",
                 reel_format AS "reelFormat", reel_ready_at AS "reelReadyAt",
                 is_featured AS "isFeatured", show_in_reels AS "showInReels",
                 boosts_count AS "boostsCount", favorites_count AS "favoritesCount",
                 comments_count AS "commentsCount", shares_count AS "sharesCount",
+                views_count AS "viewsCount",
                 popularity, published_at AS "publishedAt", updated_at AS "updatedAt",
                 (
                   COALESCE(ts_rank(search_vector, plainto_tsquery('french', unaccent(${trimmed}))), 0)
@@ -97,13 +98,14 @@ export class SearchService {
             SELECT
               plan_id AS "planId", author_id AS "authorId", author_name AS "authorName",
               author_username AS "authorUsername", author_avatar AS "authorAvatar",
-              title, excerpt, city, category_ids AS "categoryIds",
+              title, excerpt, city, latitude, longitude, category_ids AS "categoryIds",
               media_kind AS "mediaKind", cover_url AS "coverUrl", photo_urls AS "photoUrls",
               poster_url AS "posterUrl", video_url AS "videoUrl", media_count AS "mediaCount",
               reel_format AS "reelFormat", reel_ready_at AS "reelReadyAt",
               is_featured AS "isFeatured", show_in_reels AS "showInReels",
               boosts_count AS "boostsCount", favorites_count AS "favoritesCount",
               comments_count AS "commentsCount", shares_count AS "sharesCount",
+              views_count AS "viewsCount",
               popularity, published_at AS "publishedAt", updated_at AS "updatedAt",
               (
                 COALESCE(ts_rank(search_vector, plainto_tsquery('french', unaccent(${trimmed}))), 0)

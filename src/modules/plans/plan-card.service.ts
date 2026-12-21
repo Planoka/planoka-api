@@ -50,6 +50,8 @@ export class PlanCardService {
         titre: true,
         description: true,
         ville: true,
+        latitude: true,
+        longitude: true,
         status: true,
         reelFormat: true,
         reelReadyAt: true,
@@ -95,15 +97,15 @@ export class PlanCardService {
       .filter((p) => p.processingStatus === MediaProcessingStatus.READY)
       .map((p) => p.url);
     const videoReady =
-      firstVideo && firstVideo.processingStatus === MediaProcessingStatus.READY;
-    if (mediaKind === PlanCardMediaKind.VIDEO && !videoReady) {
+      firstVideo &&
+      firstVideo.processingStatus !== MediaProcessingStatus.FAILED &&
+      Boolean(firstVideo.streamUrl || firstVideo.url);
+    if (mediaKind === PlanCardMediaKind.VIDEO && firstVideo?.processingStatus === MediaProcessingStatus.FAILED) {
       await tx.planCard.deleteMany({ where: { planId } });
       return;
     }
     const videoUrl = videoReady
-      ? firstVideo.streamUrl?.endsWith('.mp4')
-        ? firstVideo.streamUrl
-        : firstVideo.url
+      ? (firstVideo.streamUrl || firstVideo.url)
       : null;
     const posterUrl = firstVideo?.posterUrl ?? firstPhoto?.url ?? null;
     const coverUrl = firstPhoto?.url ?? firstVideo?.posterUrl ?? null;
@@ -112,6 +114,11 @@ export class PlanCardService {
     const favoritesCount = plan._count.favorites;
     const commentsCount = Math.max(plan.commentsCount, plan._count.comments);
     const sharesCount = plan.sharesCount;
+    const viewsCount = tx.userEvent?.count
+      ? await tx.userEvent.count({
+          where: { planId: plan.id, eventType: 'VIEW' },
+        })
+      : 0;
     const categoryIds = plan.categories.map((c) => c.id);
     const excerpt = buildExcerpt(plan.description);
     const popularity = computePlanPopularity({
@@ -133,6 +140,8 @@ export class PlanCardService {
         title: plan.titre,
         excerpt,
         city: plan.ville,
+        latitude: plan.latitude ?? null,
+        longitude: plan.longitude ?? null,
         categoryIds,
         mediaKind,
         coverUrl,
@@ -148,6 +157,7 @@ export class PlanCardService {
         favoritesCount,
         commentsCount,
         sharesCount,
+        viewsCount,
         popularity,
         publishedAt: plan.createdAt,
       },
@@ -158,6 +168,8 @@ export class PlanCardService {
         title: plan.titre,
         excerpt,
         city: plan.ville,
+        latitude: plan.latitude ?? null,
+        longitude: plan.longitude ?? null,
         categoryIds,
         mediaKind,
         coverUrl,
@@ -173,6 +185,7 @@ export class PlanCardService {
         favoritesCount,
         commentsCount,
         sharesCount,
+        viewsCount,
         popularity,
         publishedAt: plan.createdAt,
       },
@@ -205,6 +218,7 @@ export class PlanCardService {
       favorites?: number;
       comments?: number;
       shares?: number;
+      views?: number;
     },
   ): Promise<void> {
     const data: Prisma.PlanCardUpdateManyMutationInput = {};
@@ -212,6 +226,7 @@ export class PlanCardService {
     if (deltas.favorites) data.favoritesCount = { increment: deltas.favorites };
     if (deltas.comments) data.commentsCount = { increment: deltas.comments };
     if (deltas.shares) data.sharesCount = { increment: deltas.shares };
+    if (deltas.views) data.viewsCount = { increment: deltas.views };
     if (Object.keys(data).length === 0) return;
 
     await tx.planCard.updateMany({
@@ -358,23 +373,34 @@ export class PlanCardService {
         ? [
             {
               type: 'VIDEO',
+              position: 0,
               url: card.videoUrl ?? card.posterUrl ?? '',
               posterUrl: card.posterUrl,
               streamUrl: card.videoUrl,
               processingStatus: card.videoUrl ? 'READY' : 'PROCESSING',
             },
           ]
-        : card.coverUrl
-          ? [
-              {
-                type: 'PHOTO',
-                url: card.coverUrl,
-                posterUrl: card.posterUrl,
-                streamUrl: null,
-                processingStatus: 'READY',
-              },
-            ]
-          : [];
+        : card.photoUrls && card.photoUrls.length > 0
+          ? card.photoUrls.map((url, idx) => ({
+              type: 'PHOTO',
+              position: idx,
+              url,
+              posterUrl: idx === 0 ? card.posterUrl : null,
+              streamUrl: null,
+              processingStatus: 'READY',
+            }))
+          : card.coverUrl
+            ? [
+                {
+                  type: 'PHOTO',
+                  position: 0,
+                  url: card.coverUrl,
+                  posterUrl: card.posterUrl,
+                  streamUrl: null,
+                  processingStatus: 'READY',
+                },
+              ]
+            : [];
 
     return {
       id: card.planId,
@@ -387,11 +413,16 @@ export class PlanCardService {
       excerpt: card.excerpt,
       ville: card.city,
       city: card.city,
+      latitude: card.latitude,
+      longitude: card.longitude,
       categoryIds: card.categoryIds,
       mediaKind: card.mediaKind,
       coverUrl: card.coverUrl,
+      photoUrls: card.photoUrls,
+      images: card.photoUrls,
       posterUrl: card.posterUrl,
       videoUrl: card.videoUrl,
+      video_url: card.videoUrl,
       mediaCount: card.mediaCount,
       reelFormat: card.reelFormat,
       reelReadyAt: card.reelReadyAt,
@@ -401,6 +432,7 @@ export class PlanCardService {
       favoritesCount: card.favoritesCount,
       commentsCount: card.commentsCount,
       sharesCount: card.sharesCount,
+      viewsCount: card.viewsCount,
       popularity: card.popularity,
       createdAt: card.publishedAt,
       publishedAt: card.publishedAt,
