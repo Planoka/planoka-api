@@ -158,17 +158,23 @@ export class MediaService {
   validateMediaReferenceSync(params: {
     publicId?: string | null;
     url: string;
-    ownerId: string;
+    ownerId: string | string[];
     expectedType: PlanMediaType;
     durationMs?: number;
   }): void {
     const { publicId, url, ownerId, expectedType, durationMs } = params;
-    if (!/^[\w-]{1,128}$/.test(ownerId)) {
+    const ownerIds = (Array.isArray(ownerId) ? ownerId : [ownerId]).filter(Boolean);
+    if (
+      ownerIds.length === 0 ||
+      ownerIds.some((id) => !/^[\w-]{1,128}$/.test(id))
+    ) {
       throw new BadRequestException('Identifiant utilisateur invalide');
     }
     if (publicId) {
-      const ownerPrefix = `planoka/${ownerId}/`;
-      if (!publicId.startsWith(ownerPrefix) || publicId.includes('..')) {
+      const matchesOwner = ownerIds.some((id) =>
+        publicId.startsWith(`planoka/${id}/`),
+      );
+      if (!matchesOwner || publicId.includes('..')) {
         throw new ForbiddenException('Média non autorisé pour cet utilisateur');
       }
     }

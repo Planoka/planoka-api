@@ -340,11 +340,14 @@ export class PlansService {
     }
 
     const media = this.normalizeMedia(dto.media);
+    const ownerIds = Array.from(
+      new Set([user.id, user.clerkId, clerkId].filter((v): v is string => Boolean(v))),
+    );
     for (const item of media) {
       this.mediaService.validateMediaReferenceSync({
         publicId: item.publicId,
         url: item.url,
-        ownerId: user.id,
+        ownerId: ownerIds,
         expectedType: item.type,
         durationMs: item.durationMs,
       });
