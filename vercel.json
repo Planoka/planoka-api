@@ -8,7 +8,7 @@
     },
     {
       "path": "/api/internal/cron/plan-cards/refresh-popularity",
-      "schedule": "0 * * * *"
+      "schedule": "0 4 * * *"
     },
     {
       "path": "/api/internal/cron/plan-cards/reconcile",
@@ -16,7 +16,7 @@
     },
     {
       "path": "/api/feed/cron/prewarm",
-      "schedule": "*/15 * * * *"
+      "schedule": "0 5 * * *"
     }
   ]
 }
