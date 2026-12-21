@@ -41,7 +41,11 @@ export class PlanCardService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async upsertFromPlanId(tx: PrismaTx, planId: string): Promise<void> {
+  async upsertFromPlanId(
+    tx: PrismaTx,
+    planId: string,
+    options?: { isNewPlan?: boolean },
+  ): Promise<void> {
     const plan = await tx.plan.findUnique({
       where: { id: planId },
       select: {
@@ -100,13 +104,14 @@ export class PlanCardService {
       firstVideo &&
       firstVideo.processingStatus !== MediaProcessingStatus.FAILED &&
       Boolean(firstVideo.streamUrl || firstVideo.url);
-    if (mediaKind === PlanCardMediaKind.VIDEO && firstVideo?.processingStatus === MediaProcessingStatus.FAILED) {
+    if (
+      mediaKind === PlanCardMediaKind.VIDEO &&
+      firstVideo?.processingStatus === MediaProcessingStatus.FAILED
+    ) {
       await tx.planCard.deleteMany({ where: { planId } });
       return;
     }
-    const videoUrl = videoReady
-      ? (firstVideo.streamUrl || firstVideo.url)
-      : null;
+    const videoUrl = videoReady ? firstVideo.streamUrl || firstVideo.url : null;
     const posterUrl = firstVideo?.posterUrl ?? firstPhoto?.url ?? null;
     const coverUrl = firstPhoto?.url ?? firstVideo?.posterUrl ?? null;
 
@@ -114,11 +119,12 @@ export class PlanCardService {
     const favoritesCount = plan._count.favorites;
     const commentsCount = Math.max(plan.commentsCount, plan._count.comments);
     const sharesCount = plan.sharesCount;
-    const viewsCount = tx.userEvent?.count
-      ? await tx.userEvent.count({
-          where: { planId: plan.id, eventType: 'VIEW' },
-        })
-      : 0;
+    const viewsCount =
+      !options?.isNewPlan && tx.userEvent?.count
+        ? await tx.userEvent.count({
+            where: { planId: plan.id, eventType: 'VIEW' },
+          })
+        : 0;
     const categoryIds = plan.categories.map((c) => c.id);
     const excerpt = buildExcerpt(plan.description);
     const popularity = computePlanPopularity({

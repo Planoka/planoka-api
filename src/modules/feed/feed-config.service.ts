@@ -25,12 +25,12 @@ const settingsSchema = z
       .default({}),
     reels: z
       .object({
-        interestRatio: z.number().min(0).max(100).default(50),
-        followingRatio: z.number().min(0).max(100).default(20),
-        discoveryRatio: z.number().min(0).max(100).default(30),
+        interestRatio: z.number().min(0).max(100).default(40),
+        followingRatio: z.number().min(0).max(100).default(15),
+        discoveryRatio: z.number().min(0).max(100).default(45),
         freshnessHalfLifeDays: z.number().min(5).max(7).default(6),
         minVideosPerPage: z.number().int().min(0).max(8).default(1),
-        minPhotosPerPage: z.number().int().min(0).max(8).default(1),
+        minPhotosPerPage: z.number().int().min(0).max(8).default(0),
         launchTargetSize: z.number().int().min(50).max(100).default(100),
         launchMinimumImpressions: z
           .number()

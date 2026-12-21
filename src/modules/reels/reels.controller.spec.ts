@@ -209,13 +209,16 @@ describe('GET /api/reels/feed', () => {
         settings: {
           reelsEnabled: true,
           reels: {
-            interestRatio: 50,
-            followingRatio: 20,
-            discoveryRatio: 30,
+            interestRatio: 40,
+            followingRatio: 15,
+            discoveryRatio: 45,
             freshnessHalfLifeDays: 6,
             minVideosPerPage: 1,
-            minPhotosPerPage: 1,
-            launchTargetSize: 50,
+            minPhotosPerPage: 0,
+            launchTargetSize: 100,
+            launchMinimumImpressions: 100,
+            launchCompletionRate: 0.35,
+            launchEngagementRate: 0.08,
           },
         },
       }),
@@ -299,7 +302,7 @@ describe('GET /api/reels/feed', () => {
       await app.close();
     }
 
-    expect(prisma.plan.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.plan.findMany).not.toHaveBeenCalled();
     expect(prisma.planCard.findMany).toHaveBeenCalledTimes(1);
     expect(redis.set).toHaveBeenCalledWith(
       expect.stringContaining('reels:session:v2:viewer:test-reels-session'),
@@ -307,4 +310,279 @@ describe('GET /api/reels/feed', () => {
       1800,
     );
   }, 20_000);
+
+  it('uses open SAMPLE exploration, video-first & same-city priority, and dynamically shifts empty following ratio', async () => {
+    const now = new Date();
+    const cards = Array.from({ length: 24 }, (_, idx) => ({
+      planId: `plan-${idx}`,
+      authorId: `author-${idx}`,
+      authorName: `Author ${idx}`,
+      authorUsername: null,
+      authorAvatar: null,
+      title: `Plan ${idx}`,
+      excerpt: '',
+      city: idx === 5 ? 'Douala' : 'Yaoundé',
+      categoryIds: [idx === 5 ? 'cat-food' : 'cat-other'],
+      mediaKind: idx === 2 ? 'PHOTOS' : 'VIDEO',
+      coverUrl: `https://cdn.test/${idx}.jpg`,
+      photoUrls:
+        idx === 2 ? ['https://cdn.test/a.jpg', 'https://cdn.test/b.jpg'] : [],
+      posterUrl: `https://cdn.test/${idx}.jpg`,
+      videoUrl: idx === 2 ? null : `https://cdn.test/${idx}.mp4`,
+      mediaCount: idx === 2 ? 2 : 1,
+      reelFormat: idx === 2 ? ReelFormat.PHOTOS : ReelFormat.VIDEO,
+      reelReadyAt: now,
+      isFeatured: false,
+      showInReels: true,
+      boostsCount: 0,
+      favoritesCount: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      popularity: 1,
+      publishedAt: now,
+    }));
+
+    const prisma = {
+      findUserByIdOrClerkId: jest.fn().mockResolvedValue({
+        id: 'viewer-new',
+        ville: 'Douala',
+      }),
+      userInterest: {
+        findMany: jest.fn().mockResolvedValue([{ categorieId: 'cat-food' }]),
+      },
+      follow: { findMany: jest.fn().mockResolvedValue([]) },
+      userCategoryPreference: { findMany: jest.fn().mockResolvedValue([]) },
+      userCategoryAffinity: { findMany: jest.fn().mockResolvedValue([]) },
+      userEvent: { findMany: jest.fn().mockResolvedValue([]) },
+      planCard: { findMany: jest.fn().mockResolvedValue(cards) },
+      plan: { findMany: jest.fn().mockResolvedValue([]) },
+      reelMetric: { findMany: jest.fn().mockResolvedValue([]) },
+      reelLaunch: {
+        findMany: jest.fn().mockResolvedValue(
+          cards.map((c) => ({
+            planId: c.planId,
+            status: ReelLaunchStatus.SAMPLE,
+            targetUserIds: ['someone-else'], // Not viewer-new! Open exploration ignores targetUserIds
+            impressions: 10,
+          })),
+        ),
+        createMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      favorite: { findMany: jest.fn().mockResolvedValue([]) },
+      boost: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+
+    const redis = {
+      get: jest.fn().mockResolvedValue(null),
+      getSetMembers: jest.fn().mockResolvedValue([]),
+      set: jest.fn().mockResolvedValue(undefined),
+    };
+    const configuration = {
+      getConfiguration: jest.fn().mockResolvedValue({
+        version: 1,
+        settings: {
+          reelsEnabled: true,
+          reels: {
+            interestRatio: 40,
+            followingRatio: 15,
+            discoveryRatio: 45,
+            freshnessHalfLifeDays: 6,
+            minVideosPerPage: 1,
+            minPhotosPerPage: 0,
+            launchTargetSize: 100,
+            launchMinimumImpressions: 100,
+          },
+        },
+      }),
+    };
+
+    const service = new ReelsService(
+      prisma as unknown as PrismaService,
+      redis as unknown as RedisService,
+      configuration as unknown as FeedConfigurationService,
+      new PlanCardService(prisma as unknown as PrismaService),
+    );
+
+    const res = await service.getFeed('viewer-new', {
+      limit: 5,
+      sessionId: 'open-sample-session',
+    });
+
+    // All 24 SAMPLE items remain eligible even though > 20 and viewer is not in targetUserIds
+    expect(res.items).toHaveLength(5);
+    expect(res.hasMore).toBe(true);
+    // Same-city + matching-interest video plan-5 is ranked into page 1
+    expect(res.items.map((item) => item.planId)).toContain('plan-5');
+    // Video-first with minPhotosPerPage=0 does not force photo-only plan-2 to replace videos
+    expect(
+      res.items.every((item) => item.reelFormat === ReelFormat.VIDEO),
+    ).toBe(true);
+  });
+
+  it('reranks only the unserved tail during a session based on real-time skip and complete signals', async () => {
+    const store = new Map<string, unknown>();
+    const cards = [
+      {
+        planId: 'served-0',
+        authorId: 'a0',
+        city: 'Douala',
+        categoryIds: ['food'],
+        reelFormat: ReelFormat.VIDEO,
+        reelReadyAt: new Date(),
+        isFeatured: false,
+        showInReels: true,
+        boostsCount: 0,
+        favoritesCount: 0,
+        commentsCount: 0,
+        sharesCount: 0,
+        photoUrls: [],
+        coverUrl: null,
+        posterUrl: null,
+        videoUrl: 'https://cdn.test/0.mp4',
+        authorName: 'A0',
+        authorAvatar: null,
+        title: 'S0',
+        excerpt: '',
+        publishedAt: new Date(),
+      },
+      {
+        planId: 'food-tail',
+        authorId: 'a1',
+        city: 'Douala',
+        categoryIds: ['food'],
+        reelFormat: ReelFormat.VIDEO,
+        reelReadyAt: new Date(),
+        isFeatured: false,
+        showInReels: true,
+        boostsCount: 0,
+        favoritesCount: 0,
+        commentsCount: 0,
+        sharesCount: 0,
+        photoUrls: [],
+        coverUrl: null,
+        posterUrl: null,
+        videoUrl: 'https://cdn.test/1.mp4',
+        authorName: 'A1',
+        authorAvatar: null,
+        title: 'Food Tail',
+        excerpt: '',
+        publishedAt: new Date(),
+      },
+      {
+        planId: 'night-tail',
+        authorId: 'a2',
+        city: 'Douala',
+        categoryIds: ['nightlife'],
+        reelFormat: ReelFormat.VIDEO,
+        reelReadyAt: new Date(),
+        isFeatured: false,
+        showInReels: true,
+        boostsCount: 0,
+        favoritesCount: 0,
+        commentsCount: 0,
+        sharesCount: 0,
+        photoUrls: [],
+        coverUrl: null,
+        posterUrl: null,
+        videoUrl: 'https://cdn.test/2.mp4',
+        authorName: 'A2',
+        authorAvatar: null,
+        title: 'Night Tail',
+        excerpt: '',
+        publishedAt: new Date(),
+      },
+    ];
+    store.set('reels:session:v2:viewer:sid-rt:config:1', [
+      {
+        id: 'served-0',
+        source: 'DISCOVERY',
+        authorId: 'a0',
+        categoryIds: ['food'],
+        baseScore: 0.9,
+      },
+      {
+        id: 'food-tail',
+        source: 'DISCOVERY',
+        authorId: 'a1',
+        categoryIds: ['food'],
+        baseScore: 0.8,
+      },
+      {
+        id: 'night-tail',
+        source: 'DISCOVERY',
+        authorId: 'a2',
+        categoryIds: ['nightlife'],
+        baseScore: 0.65,
+      },
+    ]);
+    store.set('reels:signals:v1:viewer:sid-rt', {
+      categories: { food: -1.5, nightlife: 1.5 },
+      authors: {},
+    });
+
+    const prisma = {
+      findUserByIdOrClerkId: jest
+        .fn()
+        .mockResolvedValue({ id: 'viewer', ville: 'Douala' }),
+      planCard: {
+        findMany: jest.fn().mockResolvedValue(cards),
+      },
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      favorite: { findMany: jest.fn().mockResolvedValue([]) },
+      boost: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const redis = {
+      get: jest.fn((key: string) => Promise.resolve(store.get(key) ?? null)),
+      set: jest.fn((key: string, val: unknown) => {
+        store.set(key, val);
+        return Promise.resolve();
+      }),
+      getSetMembers: jest.fn().mockResolvedValue([]),
+    };
+    const configuration = {
+      getConfiguration: jest.fn().mockResolvedValue({
+        version: 1,
+        settings: {
+          reelsEnabled: true,
+          reels: {
+            interestRatio: 40,
+            followingRatio: 15,
+            discoveryRatio: 45,
+            freshnessHalfLifeDays: 6,
+            minVideosPerPage: 1,
+            minPhotosPerPage: 0,
+            launchTargetSize: 100,
+            launchMinimumImpressions: 100,
+          },
+        },
+      }),
+    };
+
+    const service = new ReelsService(
+      prisma as unknown as PrismaService,
+      redis as unknown as RedisService,
+      configuration as unknown as FeedConfigurationService,
+      new PlanCardService(prisma as unknown as PrismaService),
+    );
+
+    const page1 = await service.getFeed('viewer', {
+      limit: 1,
+      sessionId: 'sid-rt',
+    });
+    expect(page1.items.map((i) => i.planId)).toEqual(['served-0']);
+    expect(page1.nextCursor).toBeTruthy();
+
+    const page2 = await service.getFeed('viewer', {
+      limit: 2,
+      sessionId: 'sid-rt',
+      cursor: page1.nextCursor!,
+    });
+    // night-tail overtakes food-tail because of positive nightlife + negative food session signals,
+    // while served-0 stays untouched before offset 1 (no duplicate, no gap).
+    expect(page2.items.map((i) => i.planId)).toEqual([
+      'night-tail',
+      'food-tail',
+    ]);
+  });
 });

@@ -321,7 +321,10 @@ export class PlansService {
   }
 
   async create(clerkId: string, dto: CreatePlanDto) {
-    const user = await this.prisma.findUserByIdOrClerkId(clerkId);
+    const [user, config] = await Promise.all([
+      this.prisma.findUserByIdOrClerkId(clerkId),
+      this.configuration.getConfiguration(),
+    ]);
     if (!user) throw new NotFoundException('Utilisateur introuvable');
     const hasLatitude = typeof dto.latitude === 'number';
     const hasLongitude = typeof dto.longitude === 'number';
@@ -341,7 +344,9 @@ export class PlansService {
 
     const media = this.normalizeMedia(dto.media);
     const ownerIds = Array.from(
-      new Set([user.id, user.clerkId, clerkId].filter((v): v is string => Boolean(v))),
+      new Set(
+        [user.id, user.clerkId, clerkId].filter((v): v is string => Boolean(v)),
+      ),
     );
     for (const item of media) {
       this.mediaService.validateMediaReferenceSync({
@@ -352,7 +357,6 @@ export class PlansService {
         durationMs: item.durationMs,
       });
     }
-    const config = await this.configuration.getConfiguration();
     const eligibility = computeReelFormat(media, new Date(), {
       minPhotos: config.settings.minPhotos,
       photoSlideDurationMs: config.settings.photoSlideDurationMs,
@@ -391,13 +395,15 @@ export class PlansService {
           user: { select: { id: true, nom: true, avatarUrl: true } },
         },
       });
-      await this.planCards.upsertFromPlanId(tx, created.id);
+      await this.planCards.upsertFromPlanId(tx, created.id, {
+        isNewPlan: true,
+      });
       return created;
     });
-    await Promise.all([
-      this.redis.bumpFeedRevision(),
-      this.redis.recordUserActivity(user.id),
-    ]);
+    await this.redis.bumpFeedRevision();
+    if (this.redis.recordUserActivity) {
+      runInBackground(this.redis.recordUserActivity(user.id));
+    }
     if (this.fanout?.isEnabled()) {
       runInBackground(this.fanout.fanOutPlan(plan.id));
     }
