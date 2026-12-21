@@ -33,9 +33,21 @@ export class MediaService {
       throw new BadRequestException('Identifiant utilisateur invalide');
     }
 
+    const isVideoInput = file.mimetype?.startsWith('video/');
+    const targetResourceType = isVideoInput ? 'video' : 'image';
+
     return new Promise((resolve, reject) => {
       const upload = cloudinary.uploader.upload_stream(
-        { folder: `planoka/${ownerId}`, resource_type: 'auto' },
+        {
+          folder: `planoka/${ownerId}`,
+          resource_type: targetResourceType,
+          ...(isVideoInput
+            ? {
+                eager: [{ raw_transformation: 'c_limit,h_854,w_480,vc_h264,ac_aac,f_mp4' }],
+                eager_async: true,
+              }
+            : {}),
+        },
         (error, result) => {
           if (error)
             return reject(
@@ -57,13 +69,6 @@ export class MediaService {
             height: result.height,
             durationMs: result.duration
               ? Math.round(result.duration * 1000)
-              : undefined,
-            streamUrl: isVideo
-              ? cloudinary.url(result.public_id, {
-                  resource_type: 'video',
-                  format: 'm3u8',
-                  secure: true,
-                })
               : undefined,
             posterUrl: isVideo
               ? cloudinary.url(result.public_id, {
@@ -105,13 +110,28 @@ export class MediaService {
     const allowedFormats =
       resourceType === 'video' ? 'mp4,mov,webm' : 'jpg,jpeg,png,webp,avif,gif';
     const context = `ownerId=${ownerId}`;
+    const eager =
+      resourceType === 'video'
+        ? 'c_limit,h_854,w_480,vc_h264,ac_aac,f_mp4'
+        : undefined;
+    const eagerAsync = resourceType === 'video' ? 'true' : undefined;
+    const notificationUrl =
+      resourceType === 'video' && process.env.CLOUDINARY_NOTIFICATION_URL
+        ? process.env.CLOUDINARY_NOTIFICATION_URL
+        : undefined;
+
+    const paramsToSign: Record<string, string | number> = {
+      allowed_formats: allowedFormats,
+      context,
+      folder,
+      timestamp,
+      ...(eager ? { eager } : {}),
+      ...(eagerAsync ? { eager_async: eagerAsync } : {}),
+      ...(notificationUrl ? { notification_url: notificationUrl } : {}),
+    };
+
     const signature = cloudinary.utils.api_sign_request(
-      {
-        allowed_formats: allowedFormats,
-        context,
-        folder,
-        timestamp,
-      },
+      paramsToSign,
       config.api_secret,
     );
 
@@ -124,7 +144,46 @@ export class MediaService {
       resourceType,
       allowedFormats,
       context,
+      ...(eager ? { eager } : {}),
+      ...(eagerAsync ? { eagerAsync: true } : {}),
+      ...(notificationUrl ? { notificationUrl } : {}),
     };
+  }
+
+  validateMediaReferenceSync(params: {
+    publicId?: string | null;
+    url: string;
+    ownerId: string;
+    expectedType: PlanMediaType;
+    durationMs?: number;
+  }): void {
+    const { publicId, url, ownerId, expectedType, durationMs } = params;
+    if (!/^[\w-]{1,128}$/.test(ownerId)) {
+      throw new BadRequestException('Identifiant utilisateur invalide');
+    }
+    if (publicId) {
+      const ownerPrefix = `planoka/${ownerId}/`;
+      if (!publicId.startsWith(ownerPrefix) || publicId.includes('..')) {
+        throw new ForbiddenException('Média non autorisé pour cet utilisateur');
+      }
+    }
+    if (url) {
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'https:') {
+          throw new BadRequestException('URL média invalide.');
+        }
+      } catch {
+        throw new BadRequestException('URL média invalide.');
+      }
+    }
+    if (
+      expectedType === PlanMediaType.VIDEO &&
+      typeof durationMs === 'number' &&
+      durationMs > 180_000
+    ) {
+      throw new BadRequestException('Durée vidéo maximale dépassée (180s)');
+    }
   }
 
   async verifyUploadedResource(

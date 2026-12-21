@@ -93,6 +93,10 @@ export class PlanCardService {
       .map((p) => p.url);
     const videoReady =
       firstVideo && firstVideo.processingStatus === MediaProcessingStatus.READY;
+    if (mediaKind === PlanCardMediaKind.VIDEO && !videoReady) {
+      await tx.planCard.deleteMany({ where: { planId } });
+      return;
+    }
     const videoUrl = videoReady
       ? firstVideo.streamUrl?.endsWith('.mp4')
         ? firstVideo.streamUrl

@@ -26,6 +26,7 @@ interface CloudinaryNotification {
   height?: number;
   status?: string;
   error?: unknown;
+  eager?: Array<{ secure_url?: string; url?: string; status?: string }>;
 }
 
 @Public()
@@ -102,6 +103,8 @@ export class CloudinaryWebhookController {
     }
 
     const failed = !!payload.error || payload.status === 'failed';
+    const eagerMp4Url = payload.eager?.[0]?.secure_url || payload.eager?.[0]?.url;
+    const readyVideoUrl = eagerMp4Url ?? payload.secure_url ?? media.streamUrl;
     const config = await this.configuration.getConfiguration();
     const eligibility = await this.prisma.$transaction(async (tx) => {
       await tx.planMedia.update({
@@ -115,7 +118,7 @@ export class CloudinaryWebhookController {
             : media.durationMs,
           width: payload.width ?? media.width,
           height: payload.height ?? media.height,
-          streamUrl: payload.secure_url ?? media.streamUrl,
+          streamUrl: readyVideoUrl,
         },
       });
 

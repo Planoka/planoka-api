@@ -280,18 +280,14 @@ export class PlansService {
     }
 
     const media = this.normalizeMedia(dto.media);
-    if (process.env.CLOUDINARY_API_KEY) {
-      await Promise.all(
-        media
-          .filter((item) => Boolean(item.publicId))
-          .map((item) =>
-            this.mediaService.verifyUploadedResource(
-              item.publicId as string,
-              user.id,
-              item.type,
-            ),
-          ),
-      );
+    for (const item of media) {
+      this.mediaService.validateMediaReferenceSync({
+        publicId: item.publicId,
+        url: item.url,
+        ownerId: user.id,
+        expectedType: item.type,
+        durationMs: item.durationMs,
+      });
     }
     const config = await this.configuration.getConfiguration();
     const eligibility = computeReelFormat(media, new Date(), {
