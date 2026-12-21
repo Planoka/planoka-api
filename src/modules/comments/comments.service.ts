@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/commo
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { NotificationsService } from '../notifications/notifications.service';
+import { PlanCardService } from '../plans/plan-card.service';
 
 function escapeHtml(value: string): string {
   return value
@@ -17,6 +18,7 @@ export class CommentsService {
   constructor(
     private prisma: PrismaService,
     private notifications: NotificationsService,
+    private planCards: PlanCardService,
   ) {}
 
   async create(planId: string, clerkId: string, dto: CreateCommentDto) {
@@ -31,16 +33,18 @@ export class CommentsService {
       throw new NotFoundException('Plan introuvable');
     }
 
-    const [comment] = await this.prisma.$transaction([
-      this.prisma.comment.create({
+    const comment = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.comment.create({
         data: { contenu: dto.contenu, planId, userId: user.id, parentId: dto.parentId },
         include: { user: { select: { nom: true, avatarUrl: true } } },
-      }),
-      this.prisma.plan.update({
+      });
+      await tx.plan.update({
         where: { id: planId },
         data: { commentsCount: { increment: 1 } },
-      }),
-    ]);
+      });
+      await this.planCards.adjustCounters(tx, planId, { comments: 1 });
+      return created;
+    });
 
     // Envoyer une notification à l'auteur du plan s'il est différent de l'auteur du commentaire
     if (plan.userId !== user.id) {
@@ -145,6 +149,9 @@ export class CommentsService {
       await tx.plan.update({
         where: { id: comment.planId },
         data: { commentsCount: nextCount },
+      });
+      await this.planCards.adjustCounters(tx, comment.planId, {
+        comments: -toDelete.size,
       });
     });
 

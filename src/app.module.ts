@@ -10,6 +10,7 @@ import { UsersModule } from './modules/users/users.module';
 import { CategoriesModule } from './modules/categories/categories.module';
 import { MediaModule } from './modules/media/media.module';
 import { PlansModule } from './modules/plans/plans.module';
+import { PlanCardModule } from './modules/plans/plan-card.module';
 import { CommentsModule } from './modules/comments/comments.module';
 import { InteractionsModule } from './modules/interactions/interactions.module';
 import { RedisModule } from './redis/redis.module';
@@ -29,6 +30,7 @@ import { ReelsModule } from './modules/reels/reels.module';
     UsersModule,
     CategoriesModule,
     MediaModule,
+    PlanCardModule,
     PlansModule,
     CommentsModule,
     InteractionsModule,

@@ -7,6 +7,7 @@ import { UpdatePlanDto } from './dto/update-plan.dto';
 import { assertExclusiveMedia, computeReelFormat } from './reel-format';
 import { FeedConfigurationService } from '../feed/feed-config.service';
 import { MediaService } from '../media/media.service';
+import { PlanCardService } from './plan-card.service';
 
 @Injectable()
 export class PlansService {
@@ -15,6 +16,7 @@ export class PlansService {
     private readonly redis: RedisService,
     private readonly configuration: FeedConfigurationService,
     private readonly mediaService: MediaService,
+    private readonly planCards: PlanCardService,
   ) {}
 
   private normalizeMedia(media: CreatePlanDto['media'] = []) {
@@ -244,8 +246,8 @@ export class PlansService {
     const hasGpsCoordinates = hasLatitude && hasLongitude;
     const cityLocation = hasGpsCoordinates ? null : this.cityCoordinates(dto.ville);
 
-    const plan = await this.prisma.$transaction((tx) =>
-      tx.plan.create({
+    const plan = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.plan.create({
         data: {
           titre: dto.titre,
           description: dto.description,
@@ -269,8 +271,10 @@ export class PlansService {
           categories: true,
           user: { select: { id: true, nom: true, avatarUrl: true } },
         },
-      }),
-    );
+      });
+      await this.planCards.upsertFromPlanId(tx, created.id);
+      return created;
+    });
     await Promise.all([
       this.redis.bumpFeedRevision(),
       this.redis.recordUserActivity(user.id),
@@ -380,10 +384,14 @@ export class PlansService {
         : {}),
     };
 
-    const updated = await this.prisma.plan.update({
-      where: { id },
-      data: updateData,
-      include: { categories: true, media: { orderBy: { position: 'asc' } } },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const saved = await tx.plan.update({
+        where: { id },
+        data: updateData,
+        include: { categories: true, media: { orderBy: { position: 'asc' } } },
+      });
+      await this.planCards.upsertFromPlanId(tx, saved.id);
+      return saved;
     });
     await this.redis.bumpFeedRevision();
     return updated;
@@ -400,7 +408,10 @@ export class PlansService {
       throw new ForbiddenException('Vous n\'avez pas les droits pour supprimer ce plan');
     }
 
-    await this.prisma.plan.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.plan.delete({ where: { id } });
+      await this.planCards.deleteByPlanId(tx, id);
+    });
     await this.redis.bumpFeedRevision();
     return { success: true, message: 'Plan supprimé avec succès' };
   }

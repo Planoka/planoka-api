@@ -1,12 +1,14 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { PlanCardService } from '../plans/plan-card.service';
 
 @Injectable()
 export class InteractionsService {
   constructor(
     private prisma: PrismaService,
     private notifications: NotificationsService,
+    private planCards: PlanCardService,
   ) {}
 
   /**
@@ -26,13 +28,19 @@ export class InteractionsService {
     });
 
     if (existing) {
-      await this.prisma.favorite.delete({
-        where: { id: existing.id },
+      await this.prisma.$transaction(async (tx) => {
+        await tx.favorite.delete({
+          where: { id: existing.id },
+        });
+        await this.planCards.adjustCounters(tx, planId, { favorites: -1 });
       });
       return { favorited: false };
     } else {
-      await this.prisma.favorite.create({
-        data: { userId: user.id, planId: planId },
+      await this.prisma.$transaction(async (tx) => {
+        await tx.favorite.create({
+          data: { userId: user.id, planId: planId },
+        });
+        await this.planCards.adjustCounters(tx, planId, { favorites: 1 });
       });
       return { favorited: true };
     }
@@ -59,22 +67,24 @@ export class InteractionsService {
     });
 
     if (existing) {
-      await this.prisma.$transaction([
-        this.prisma.boost.delete({ where: { id: existing.id } }),
-        this.prisma.plan.update({
+      await this.prisma.$transaction(async (tx) => {
+        await tx.boost.delete({ where: { id: existing.id } });
+        await tx.plan.update({
           where: { id: planId },
           data: { boostsCount: { decrement: 1 } },
-        }),
-      ]);
+        });
+        await this.planCards.adjustCounters(tx, planId, { boosts: -1 });
+      });
       return { boosted: false };
     } else {
-      await this.prisma.$transaction([
-        this.prisma.boost.create({ data: { userId: user.id, planId: planId } }),
-        this.prisma.plan.update({
+      await this.prisma.$transaction(async (tx) => {
+        await tx.boost.create({ data: { userId: user.id, planId: planId } });
+        await tx.plan.update({
           where: { id: planId },
           data: { boostsCount: { increment: 1 } },
-        }),
-      ]);
+        });
+        await this.planCards.adjustCounters(tx, planId, { boosts: 1 });
+      });
 
       // Envoyer une notification groupée + web push au propriétaire du plan
       if (plan.userId !== user.id) {
@@ -102,10 +112,14 @@ export class InteractionsService {
       throw new NotFoundException('Plan introuvable');
     }
 
-    const updatedPlan = await this.prisma.plan.update({
-      where: { id: planId },
-      data: { sharesCount: { increment: 1 } },
-      select: { sharesCount: true },
+    const updatedPlan = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.plan.update({
+        where: { id: planId },
+        data: { sharesCount: { increment: 1 } },
+        select: { sharesCount: true },
+      });
+      await this.planCards.adjustCounters(tx, planId, { shares: 1 });
+      return updated;
     });
 
     return { success: true, sharesCount: updatedPlan.sharesCount };

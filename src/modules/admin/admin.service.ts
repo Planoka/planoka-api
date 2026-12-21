@@ -6,11 +6,13 @@ import {
   ForbiddenException,
   BadRequestException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { PlanCardService } from '../plans/plan-card.service';
 import { AuthRateLimiterService } from './auth-rate-limiter.service';
 import { AdminLoginDto } from './dto/admin-login.dto';
 import { CreateAdminUserDto } from './dto/create-admin-user.dto';
@@ -40,6 +42,7 @@ export class AdminService {
     private readonly rateLimiter: AuthRateLimiterService,
     private readonly redis: RedisService,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly planCards?: PlanCardService,
   ) {}
 
   // ─── Authentification Administrateur ─────────────────────────
@@ -733,7 +736,10 @@ export class AdminService {
       select: { id: true, titre: true },
     });
     if (!plan) throw new NotFoundException('Plan introuvable');
-    await this.prisma.plan.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.plan.delete({ where: { id } });
+      await this.planCards?.deleteByPlanId(tx, id);
+    });
     await this.redis.bumpFeedRevision();
     await this.recordAuditLog({
       action: 'PLAN_DELETED',
@@ -879,10 +885,14 @@ export class AdminService {
       ...(data.status !== undefined ? { status: data.status } : {}),
       ...(data.isFeatured !== undefined ? { isFeatured: data.isFeatured } : {}),
     };
-    const updated = await this.prisma.plan.update({
-      where: { id },
-      data: updateData,
-      include: { categories: true },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const saved = await tx.plan.update({
+        where: { id },
+        data: updateData,
+        include: { categories: true },
+      });
+      await this.planCards?.upsertFromPlanId(tx, saved.id);
+      return saved;
     });
     if (data.status === PlanStatus.ACTIVE) {
       await this.notifications.notifyPlanStatus({
@@ -953,9 +963,12 @@ export class AdminService {
     });
 
     if (body.rejectPlan && report.planId) {
-      await this.prisma.plan.update({
-        where: { id: report.planId },
-        data: { status: PlanStatus.REJECTED },
+      await this.prisma.$transaction(async (tx) => {
+        await tx.plan.update({
+          where: { id: report.planId! },
+          data: { status: PlanStatus.REJECTED },
+        });
+        await this.planCards?.deleteByPlanId(tx, report.planId!);
       });
     }
 

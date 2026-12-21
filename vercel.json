@@ -5,6 +5,14 @@
     {
       "path": "/api/notifications/cron/flush-quiet-hours",
       "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/internal/cron/plan-cards/refresh-popularity",
+      "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/internal/cron/plan-cards/reconcile",
+      "schedule": "0 3 * * *"
     }
   ]
 }

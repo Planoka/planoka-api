@@ -91,6 +91,12 @@ enum ReelLaunchStatus {
   STOPPED
 }
 
+enum PlanCardMediaKind {
+  NONE
+  PHOTOS
+  VIDEO
+}
+
 enum ReportReason {
   SPAM
   CONTENU_INAPPROPRIE
@@ -518,4 +524,40 @@ model ScheduledPush {
   @@index([sendAfter, sentAt])
   @@index([userId, sentAt])
   @@map("scheduled_pushes")
+}
+
+// ── Read Model: PlanCard ──────────────────────────────────────
+model PlanCard {
+  planId         String            @id @map("plan_id")
+  authorId       String            @map("author_id")
+  authorName     String            @map("author_name") @db.VarChar(80)
+  authorUsername String?           @map("author_username") @db.VarChar(80)
+  authorAvatar   String?           @map("author_avatar")
+  title          String            @db.VarChar(120)
+  excerpt        String            @db.VarChar(140)
+  city           String            @db.VarChar(80)
+  categoryIds    String[]          @default([]) @map("category_ids")
+  mediaKind      PlanCardMediaKind @default(NONE) @map("media_kind")
+  coverUrl       String?           @map("cover_url")
+  posterUrl      String?           @map("poster_url")
+  videoUrl       String?           @map("video_url")
+  mediaCount     Int               @default(0) @map("media_count")
+  reelFormat     ReelFormat        @default(NONE) @map("reel_format")
+  reelReadyAt    DateTime?         @map("reel_ready_at")
+  isFeatured     Boolean           @default(false) @map("is_featured")
+  showInReels    Boolean           @default(true) @map("show_in_reels")
+  boostsCount    Int               @default(0) @map("boosts_count")
+  favoritesCount Int               @default(0) @map("favorites_count")
+  commentsCount  Int               @default(0) @map("comments_count")
+  sharesCount    Int               @default(0) @map("shares_count")
+  popularity     Float             @default(0)
+  searchVector   Unsupported("tsvector")? @map("search_vector")
+  publishedAt    DateTime          @map("published_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  @@index([publishedAt(sort: Desc), planId(sort: Desc)])
+  @@index([city, publishedAt(sort: Desc), planId(sort: Desc)])
+  @@index([authorId, publishedAt(sort: Desc), planId(sort: Desc)])
+  @@index([popularity(sort: Desc), publishedAt(sort: Desc), planId(sort: Desc)])
+  @@map("plan_cards")
 }

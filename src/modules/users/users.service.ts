@@ -3,6 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { RedisService } from '../../redis/redis.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { PlanCardService } from '../plans/plan-card.service';
 
 const userProfileFields = {
   id: true,
@@ -29,6 +30,7 @@ export class UsersService {
     private prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly notifications: NotificationsService,
+    private readonly planCards: PlanCardService,
   ) {}
 
   async getMyProfile(clerkId: string) {
@@ -68,6 +70,11 @@ export class UsersService {
       select: userProfileFields,
     });
     if (dto.ville !== undefined) await this.redis.bumpFeedRevision();
+    if (dto.nom !== undefined || dto.avatarUrl !== undefined) {
+      void this.planCards
+        .syncAuthorChange(user.id, updated.nom, updated.avatarUrl)
+        .catch(() => {});
+    }
     return updated;
   }
 
@@ -299,6 +306,7 @@ export class UsersService {
         where: { OR: [{ followerId: user.id }, { followingId: user.id }] },
       }),
       this.prisma.userCategoryPreference.deleteMany({ where: { userId: user.id } }),
+      this.prisma.planCard.deleteMany({ where: { authorId: user.id } }),
       this.prisma.plan.deleteMany({ where: { userId: user.id } }),
       this.prisma.user.delete({ where: { id: user.id } }),
     ]);

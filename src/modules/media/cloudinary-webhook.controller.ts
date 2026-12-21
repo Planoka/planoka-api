@@ -15,6 +15,7 @@ import { RedisService } from '../../redis/redis.service';
 import { Public } from '../auth/roles.decorator';
 import { computeReelFormat } from '../plans/reel-format';
 import { FeedConfigurationService } from '../feed/feed-config.service';
+import { PlanCardService } from '../plans/plan-card.service';
 
 interface CloudinaryNotification {
   public_id?: string;
@@ -36,6 +37,7 @@ export class CloudinaryWebhookController {
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly configuration: FeedConfigurationService,
+    private readonly planCards: PlanCardService,
   ) {}
 
   @Post()
@@ -100,41 +102,45 @@ export class CloudinaryWebhookController {
     }
 
     const failed = !!payload.error || payload.status === 'failed';
-    await this.prisma.planMedia.update({
-      where: { id: media.id },
-      data: {
-        processingStatus: failed
-          ? MediaProcessingStatus.FAILED
-          : MediaProcessingStatus.READY,
-        durationMs: payload.duration
-          ? Math.round(payload.duration * 1000)
-          : media.durationMs,
-        width: payload.width ?? media.width,
-        height: payload.height ?? media.height,
-        streamUrl: payload.secure_url ?? media.streamUrl,
-      },
-    });
-
-    const mediaRows = await this.prisma.planMedia.findMany({
-      where: { planId: media.plan.id },
-      orderBy: { position: 'asc' },
-      select: { type: true, processingStatus: true, durationMs: true },
-    });
     const config = await this.configuration.getConfiguration();
-    const eligibility = computeReelFormat(mediaRows, new Date(), {
-      minPhotos: config.settings.minPhotos,
-      photoSlideDurationMs: config.settings.photoSlideDurationMs,
-    });
-    const nextReadyAt =
-      eligibility.reelFormat === media.plan.reelFormat && media.plan.reelReadyAt
-        ? media.plan.reelReadyAt
-        : eligibility.reelReadyAt;
-    await this.prisma.plan.update({
-      where: { id: media.plan.id },
-      data: {
-        ...eligibility,
-        reelReadyAt: nextReadyAt,
-      },
+    const eligibility = await this.prisma.$transaction(async (tx) => {
+      await tx.planMedia.update({
+        where: { id: media.id },
+        data: {
+          processingStatus: failed
+            ? MediaProcessingStatus.FAILED
+            : MediaProcessingStatus.READY,
+          durationMs: payload.duration
+            ? Math.round(payload.duration * 1000)
+            : media.durationMs,
+          width: payload.width ?? media.width,
+          height: payload.height ?? media.height,
+          streamUrl: payload.secure_url ?? media.streamUrl,
+        },
+      });
+
+      const mediaRows = await tx.planMedia.findMany({
+        where: { planId: media.plan.id },
+        orderBy: { position: 'asc' },
+        select: { type: true, processingStatus: true, durationMs: true },
+      });
+      const nextEligibility = computeReelFormat(mediaRows, new Date(), {
+        minPhotos: config.settings.minPhotos,
+        photoSlideDurationMs: config.settings.photoSlideDurationMs,
+      });
+      const nextReadyAt =
+        nextEligibility.reelFormat === media.plan.reelFormat && media.plan.reelReadyAt
+          ? media.plan.reelReadyAt
+          : nextEligibility.reelReadyAt;
+      await tx.plan.update({
+        where: { id: media.plan.id },
+        data: {
+          ...nextEligibility,
+          reelReadyAt: nextReadyAt,
+        },
+      });
+      await this.planCards.upsertFromPlanId(tx, media.plan.id);
+      return nextEligibility;
     });
     await this.redis.bumpFeedRevision();
     return { received: true, reelFormat: eligibility.reelFormat };
